@@ -15,8 +15,8 @@ struct StageView: View {
                 }
             }
         }
-        .ignoresSafeArea()
         .clipped()
+        .ignoresSafeArea()
     }
 }
 
@@ -108,7 +108,7 @@ struct SlideView: View {
     }
 
     private var prints: some View {
-        let area = CGSize(width: size.width * 0.96, height: size.height * (slide.showsInfo ? 0.86 : 0.95))
+        let area = CGSize(width: size.width * 0.96, height: size.height * (slide.showsInfo ? 0.77 : 0.95))
         let rects = slide.layout(in: area, gap: 34 * unit, margin: 30 * unit)
         return ZStack(alignment: .topLeading) {
             ForEach(Array(slide.items.enumerated()), id: \.element.id) { i, item in
@@ -128,7 +128,7 @@ struct SlideView: View {
             }
         }
         .frame(width: area.width, height: area.height)
-        .offset(y: slide.showsInfo ? -size.height * 0.05 : 0)
+        .offset(y: slide.showsInfo ? -size.height * 0.105 : 0)
     }
 
     private var editorial: some View {

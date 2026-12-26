@@ -38,6 +38,9 @@ import SwiftUI
     private var scores: [String: PhotoAnalysis] = [:]
     private var places: [String: String] = [:]
     private var lastStyle: CollageStyle?
+    #if DEBUG
+    private var trace: [String] = []
+    #endif
 
     // MARK: Steuerung
 
@@ -193,7 +196,10 @@ import SwiftUI
         var chosen = judged.keys.sorted { rank($0) > rank($1) }
         // Dokumente, Quittungen und Ähnliches nur zeigen, wenn sonst nichts da ist.
         let good = chosen.filter { judged[$0]?.0.isUtility != true }
-        if !good.isEmpty { chosen = good }
+        if !good.isEmpty, good.count >= count || settings.photosPerCollage == 0 { chosen = good }
+        #if DEBUG
+        trace.append("gewünscht \(count), Kandidaten \(candidates.count), beurteilt \(judged.count), gut \(good.count), Pool \(pool.count), Werte \(judged.values.map { "\($0.0.score)/\($0.0.isUtility)" })")
+        #endif
         count = min(count, chosen.count)
         guard count > 0 else { return nil }
         chosen = Array(chosen.prefix(count)).sorted()
@@ -206,6 +212,9 @@ import SwiftUI
             return await group.reduce(into: [Int: ImageLoader.Result]()) { $0[$1.0] = $1.1 }
         }
         let sharp = chosen.filter { loaded[$0]?.isFull == true }
+        #if DEBUG
+        trace.append("geladen \(loaded.count), scharf \(sharp.count)")
+        #endif
         if !sharp.isEmpty { chosen = sharp }
         let items = chosen.compactMap { i in loaded[i].map { SlideItem(asset: candidates[i], image: $0.image, focus: judged[i]?.0.focus) } }
         guard !items.isEmpty, let best = chosen.max(by: { rank($0) < rank($1) }), let mood = judged[best] else { return nil }
@@ -299,7 +308,7 @@ extension ShowEngine {
             let renderer = ImageRenderer(content: SlideView(slide: slide, size: CGSize(width: 1920, height: 1080), isStill: true))
             try? renderer.uiImage?.pngData()?.write(to: folder.appending(path: "tv-\(style.rawValue).png"))
         }
-        try? Data().write(to: folder.appending(path: "fertig"))
+        try? trace.joined(separator: "\n").data(using: .utf8)?.write(to: folder.appending(path: "fertig"))
         isActive = false
     }
 }

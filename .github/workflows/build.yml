@@ -1,6 +1,6 @@
 name: IPA bauen
 on:
-  push:
+  push: { paths-ignore: ['**.md'] }
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
