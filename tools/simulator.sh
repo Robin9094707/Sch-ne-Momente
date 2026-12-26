@@ -12,9 +12,10 @@ stop() { xcrun simctl terminate $D $A; }
 run; sleep 6; shot 0-start; stop
 xcrun simctl privacy $D grant photos $A
 run -seed -render; F="$(xcrun simctl get_app_container $D $A data)/Documents"
-for i in $(seq 120); do [ -e "$F/fertig" ] && break; sleep 1; done
+for i in $(seq 90); do [ -e "$F/fertig" ] && break; sleep 1; done
+[ -e "$F/fertig" ] || { echo "error: Collagen wurden nicht fertig"; sample SchoeneMomente 2 -file build/shots/haenger.txt >/dev/null; BAD=1; }
 cat "$F/mediathek"; echo; cat "$F/fertig"; echo; cp "$F"/tv-*.png build/shots/; stop; say gerendert
 run; sleep 12; shot 1-home; stop
 for s in mosaic:4 prints:3 editorial:3 hero:1; do run -autostart ${s%:*} ${s#*:}; sleep 9; shot 2-${s%:*}; stop; done; say fotografiert
 "${XC[@]}" -parallel-testing-enabled NO test-without-building | grep -E "error:|Test Case.*(passed|failed)|TEST"; T=$?
-cp ~/Library/Logs/DiagnosticReports/SchoeneMomente*.ips build/shots/ 2>/dev/null; say fertig; exit $T
+cp ~/Library/Logs/DiagnosticReports/SchoeneMomente*.ips build/shots/ 2>/dev/null; say fertig; exit $((T + ${BAD:-0}))

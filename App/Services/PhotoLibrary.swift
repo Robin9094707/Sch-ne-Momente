@@ -125,9 +125,36 @@ struct PhotoAnalysis: Sendable {
     var tone = Tone()
 }
 
+/// Vision-Aufrufe blockieren ihren Thread. Mehrere davon gleichzeitig legen den Thread-Pool von
+/// Swift Concurrency lahm – deshalb laufen sie nacheinander auf einer eigenen Warteschlange.
+/// Dauert etwas zu lange, geht es mit dem Ersatzwert weiter: Die Show darf nie stehen bleiben.
+enum VisionQueue {
+    private static let queue = DispatchQueue(label: "vision", qos: .userInitiated)
+
+    private final class Once<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<T, Never>?
+        init(_ c: CheckedContinuation<T, Never>) { continuation = c }
+        var isOpen: Bool { lock.withLock { continuation != nil } }
+        func resume(_ value: T) { lock.withLock { defer { continuation = nil }; return continuation }?.resume(returning: value) }
+    }
+
+    static func run<T>(timeout: Double, fallback: T, _ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { c in
+            let once = Once(c)
+            queue.async { if once.isOpen { once.resume(autoreleasepool(invoking: work)) } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { once.resume(fallback) }
+        }
+    }
+}
+
 enum PhotoAnalyzer {
     /// Gesichter bzw. Hauptmotiv, Bildqualität und Farbstimmung – alles auf dem Gerät.
-    @concurrent static func analyze(_ image: UIImage) async -> PhotoAnalysis {
+    static func analyze(_ image: UIImage) async -> PhotoAnalysis {
+        await VisionQueue.run(timeout: 4, fallback: PhotoAnalysis()) { analyzeNow(image) }
+    }
+
+    private static func analyzeNow(_ image: UIImage) -> PhotoAnalysis {
         var out = PhotoAnalysis()
         guard let cg = image.cgImage else { return out }
         out.tone = tone(cg)
@@ -177,7 +204,11 @@ enum PhotoAnalyzer {
     }
 
     /// Rundes Porträt für die Personenauswahl. `hint` darf unten- oder obenliegenden Ursprung haben.
-    @concurrent static func portrait(_ image: UIImage, hint: CGRect) async -> UIImage? {
+    static func portrait(_ image: UIImage, hint: CGRect) async -> UIImage? {
+        await VisionQueue.run(timeout: 20, fallback: nil) { portraitNow(image, hint: hint) }
+    }
+
+    private static func portraitNow(_ image: UIImage, hint: CGRect) -> UIImage? {
         let format = UIGraphicsImageRendererFormat(); format.scale = 1
         let upright = UIGraphicsImageRenderer(size: image.size, format: format).image { _ in image.draw(at: .zero) }
         guard let cg = upright.cgImage else { return nil }
