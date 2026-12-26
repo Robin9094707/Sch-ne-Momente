@@ -283,3 +283,24 @@ import SwiftUI
         }
     }
 }
+
+#if DEBUG
+extension ShowEngine {
+    /// Rendert jeden Stil in Fernsehauflösung – zur Sichtprüfung im CI.
+    func renderSamples(_ assets: [PHAsset], to folder: URL) async {
+        pool = assets; isActive = true
+        settings.order = .random
+        for style in CollageStyle.allCases {
+            settings.styles = [style]
+            settings.photosPerCollage = style == .hero ? 1 : 4
+            await arrange(reset: true)
+            guard let slide = await compose(isFirst: false) else { continue }
+            if style == .prints { slide.caption = Caption(title: "Draußen sein", text: "Ein Tag voller Licht, Wasser und weitem Himmel.") }
+            let renderer = ImageRenderer(content: SlideView(slide: slide, size: CGSize(width: 1920, height: 1080), isStill: true))
+            try? renderer.uiImage?.pngData()?.write(to: folder.appending(path: "tv-\(style.rawValue).png"))
+        }
+        try? Data().write(to: folder.appending(path: "fertig"))
+        isActive = false
+    }
+}
+#endif

@@ -53,6 +53,7 @@ struct RootView: View {
 enum DebugLaunch {
     @MainActor static func run(_ model: AppModel) async {
         let args = ProcessInfo.processInfo.arguments
+        if args.contains("-render") { await model.show.renderSamples(await PhotoLibrary.all(), to: .documentsDirectory); return }
         guard let i = args.firstIndex(of: "-autostart"), args.count > i + 2 else { return }
         var s = ShowSettings()
         s.styles = [CollageStyle(rawValue: args[i + 1]) ?? .mosaic]

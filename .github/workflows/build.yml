@@ -31,15 +31,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: SchoeneMomente-IPA, path: build/SchoeneMomente.ipa, if-no-files-found: error, compression-level: 0 }
   simulator:
-    name: Tests und Bildschirmfotos
+    name: Simulator (${{ matrix.teil }})
+    strategy: { fail-fast: false, matrix: { teil: [tests, fotos, tv] } }
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with: { path: build/spm, key: "spm-${{ hashFiles('Packages/LiteRTLM/Package.swift') }}" }
       - run: which xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
-      - run: xcodegen generate && bash tools/simulator.sh
+      - run: xcodegen generate && bash tools/simulator.sh ${{ matrix.teil }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: Bildschirmfotos, path: build/shots }
+        with: { name: "Simulator-${{ matrix.teil }}", if-no-files-found: ignore, path: build/shots }
