@@ -1,0 +1,54 @@
+name: SchoeneMomente
+options:
+  bundleIdPrefix: de.schoenemomente
+  developmentLanguage: de
+  deploymentTarget: { iOS: "27.0" }
+  createIntermediateGroups: true
+packages:
+  LiteRTLM: { path: Packages/LiteRTLM }
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  SchoeneMomente:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: LiteRTLM
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.schoenemomente.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: App/Bridge/Bridging-Header.h
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Schöne Momente
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [de]
+        LSRequiresIPhoneOS: true
+        NSPhotoLibraryUsageDescription: Damit aus deinen Fotos (auch aus iCloud) Collagen entstehen. Die Bilder werden nur auf deinem Gerät verarbeitet.
+        NSPhotoLibraryAddUsageDescription: Damit du schöne Collagen in deiner Mediathek sichern kannst.
+        UIBackgroundModes: [audio]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: true }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+  SchoeneMomenteTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies: [{ target: SchoeneMomente }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES } }
+schemes:
+  SchoeneMomente:
+    build: { targets: { SchoeneMomente: all, SchoeneMomenteTests: [test] } }
+    test: { targets: [SchoeneMomenteTests] }
