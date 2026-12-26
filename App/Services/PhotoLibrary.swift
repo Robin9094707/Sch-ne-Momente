@@ -7,14 +7,14 @@ import Vision
 enum PhotoLibrary {
     static func options() -> PHFetchOptions {
         let o = PHFetchOptions()
-        o.predicate = NSPredicate(format: "mediaType == %d AND (mediaSubtypes & %d) == 0", PHAssetMediaType.image.rawValue, PHAssetMediaSubtype.photoScreenshot.rawValue)
+        o.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         return o
     }
 
     static func array(_ result: PHFetchResult<PHAsset>) -> [PHAsset] {
         guard result.count > 0 else { return [] }
-        return result.objects(at: IndexSet(integersIn: 0..<result.count))
+        return result.objects(at: IndexSet(integersIn: 0..<result.count)).filter { !$0.mediaSubtypes.contains(.photoScreenshot) }
     }
 
     @concurrent static func all() async -> [PHAsset] { array(PHAsset.fetchAssets(with: options())) }
