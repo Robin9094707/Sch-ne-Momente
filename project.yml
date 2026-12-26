@@ -9,7 +9,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "2.0.0"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
@@ -35,7 +35,8 @@ targets:
         LSRequiresIPhoneOS: true
         NSPhotoLibraryUsageDescription: Damit aus deinen Fotos (auch aus iCloud) Collagen entstehen. Die Bilder werden nur auf deinem Gerät verarbeitet.
         NSPhotoLibraryAddUsageDescription: Damit du schöne Collagen in deiner Mediathek sichern kannst.
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, processing]
+        BGTaskSchedulerPermittedIdentifiers: [de.schoenemomente.app.index, de.schoenemomente.app.gemma, de.schoenemomente.app.nacht]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}

@@ -4,12 +4,15 @@ iOS-27-App, die aus den Fotos ausgewählter Menschen stundenlang Collagen erzeug
 
 ## Funktionen
 
-- **Gesichter wählen:** Eine oder mehrere Personen antippen, wahlweise alle Fotos oder nur gemeinsame. Alternativ alle Fotos, Favoriten, ein Album oder eine eigene Auswahl.
-- **Schneller Start aus iCloud:** Geladen wird nur die Größe, die der Bildschirm braucht. Zwei Collagen werden immer im Voraus vorbereitet.
-- **Vier Stile:** Mosaik, großes Bild, Fotoabzüge und Magazin. Die Aufteilung wird für jede Bildschirmform berechnet und schont Gesichter.
-- **Bildinfos:** Ort, Datum, „vor 3 Jahren“ und Kameradaten.
-- **KI-Texte auf dem Gerät:** Apple Intelligence oder Google Gemma 4 (LiteRT-LM, einmaliger Download von 2,5 GB).
-- **Musik:** Sechs eigens erzeugte Stücke, passend zur Bildstimmung ausgewählt, dazu eigene Dateien oder die Musik-App.
+- **Vier Bereiche:** Heute, Personen, Entdecken (Themen, Orte, Jahre, Alben) und Einstellungen.
+- **Steht nie still:** Vier Folien liegen auf Vorrat. Kommt aus iCloud nichts nach, entsteht sofort eine neue Collage aus bereits geladenen Bildern. Jede Vorbereitung hat eine Höchstzeit.
+- **Weiterschauen:** Gesehene Fotos und die letzte Stelle bleiben gespeichert, wahlweise beginnt die Show von vorne.
+- **Sechs Stile, zehn Übergänge,** Fotoeffekte, Tiefeneffekt, Licht, Staub und Filmkorn. Die Stimmung der Bilder führt Regie.
+- **Filmmomente:** Apples `VideoAnalyzer` findet Höhepunkte in Videos, gezeigt werden nur kurze Ausschnitte.
+- **Orte:** 3D-Kartenflug zu neuen Orten und kleine Karte im Bild.
+- **KI-Texte auf dem Gerät:** Apple Intelligence oder Google Gemma 4 (LiteRT-LM, einmaliger Download von 2,5 GB), mit Namen oder „ihr“ und „euch“.
+- **Fortschritt:** Die Analyse der Mediathek wird laufend gespeichert und kann mit dem Fortschrittsbalken von iOS im Hintergrund weiterlaufen.
+- **Musik:** Sechs eigens erzeugte Stücke passend zur Stimmung, dazu eigene Dateien oder die Musik-App.
 
 ## IPA bauen
 

@@ -4,70 +4,219 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var importingMusic = false
-    @State private var importingModel = false
+    var isSheet = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !isSheet { Section { IndexStatus() } }
+                Section {
+                    link("Collagen", "rectangle.3.group", .orange) { CollageSettings() }
+                    link("Übergänge und Effekte", "wand.and.sparkles", .purple) { EffectSettings() }
+                    link("Infos und Orte", "mappin.and.ellipse", .green) { InfoSettings() }
+                    link("Videos", "video.fill", .red) { VideoSettings() }
+                    link("KI-Texte", "text.quote", .blue) { AISettings() }
+                    link("Musik", "music.note", .pink) { MusicSettings() }
+                }
+                Section { link("Personen und Analyse", "person.2.fill", .indigo) { LibrarySettings() } }
+                Section { LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") }
+            }
+            .navigationTitle("Einstellungen").navigationBarTitleDisplayMode(isSheet ? .inline : .large)
+            .toolbar { if isSheet { Button("Fertig", systemImage: "checkmark") { dismiss() } } }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func link<V: View>(_ title: String, _ symbol: String, _ color: Color, @ViewBuilder _ page: @escaping () -> V) -> some View {
+        NavigationLink { page().navigationTitle(title).navigationBarTitleDisplayMode(.inline) } label: {
+            Label { Text(title) } icon: { Image(systemName: symbol).font(.footnote.weight(.semibold)).foregroundStyle(.white).frame(width: 30, height: 30).background(color.gradient, in: .rect(cornerRadius: 8)) }
+        }
+    }
+}
+
+// MARK: Bausteine
+
+private struct Choose<T: Titled>: View where T.AllCases: RandomAccessCollection {
+    let title: String
+    @Binding var value: T
+    init(_ title: String, _ value: Binding<T>) { self.title = title; _value = value }
+    var body: some View { Picker(title, selection: $value) { ForEach(T.allCases) { Text($0.title).tag($0) } } }
+}
+
+/// Mehrfachauswahl, bei der immer mindestens eines übrig bleibt.
+private struct Several<T: Titled>: View where T.AllCases: RandomAccessCollection {
+    @Binding var set: Set<T>
+    var symbol: (T) -> String? = { _ in nil }
+    var body: some View {
+        ForEach(T.allCases) { x in
+            Toggle(isOn: Binding(get: { set.contains(x) }, set: { on in if on { set.insert(x) } else if set.count > 1 { set.remove(x) } })) {
+                if let s = symbol(x) { Label(x.title, systemImage: s) } else { Text(x.title) }
+            }
+        }
+    }
+}
+
+struct IndexStatus: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let index = model.index
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                if index.total > 0 { Text("\(Int(index.fraction * 100)) %").monospacedDigit().foregroundStyle(.secondary) }
+            }
+            if index.isWorking { ProgressView(value: index.fraction).tint(Theme.gold) }
+            Text(detail).font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+        if index.isWorking { Button(index.isPausedByUser ? "Fortsetzen" : "Anhalten", systemImage: index.isPausedByUser ? "play" : "pause") { index.isPausedByUser.toggle() } }
+        if case .failed = index.state { Button("Erneut versuchen", systemImage: "arrow.clockwise") { index.resumeIfNeeded() } }
+    }
+
+    private var title: String {
+        switch model.index.state {
+        case .idle: "Wird vorbereitet"
+        case .running: "Fotos werden entdeckt"
+        case .paused: "Entdecken pausiert"
+        case .done: "Alle Fotos entdeckt"
+        case .failed: "Entdecken unterbrochen"
+        }
+    }
+
+    private var detail: String {
+        let i = model.index
+        if case .failed(let m) = i.state { return m }
+        var t = "\(i.done.formatted()) von \(i.total.formatted()) Fotos und Videos" + (i.remaining.map { " · \($0)" } ?? "")
+        if i.waiting > 0 { t += "\n\(i.waiting.formatted()) waren gerade nicht aus iCloud ladbar und werden nachgeholt." }
+        if i.isWorking { t += "\nJeder Schritt ist sofort gespeichert. Nach einem Neustart geht es genau hier weiter." }
+        return t
+    }
+}
+
+// MARK: Seiten
+
+private struct CollageSettings: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var show = model.show
+        Form {
+            Section {
+                Picker("Bilder auf einmal", selection: $show.settings.photosPerCollage) { Text("Automatisch").tag(0); ForEach(1...12, id: \.self) { Text("\($0)").tag($0) } }
+                VStack(alignment: .leading) {
+                    LabeledContent("Anzeigedauer", value: "\(Int(show.settings.duration)) Sekunden")
+                    Slider(value: $show.settings.duration, in: 5...60, step: 1) { Text("Anzeigedauer") }
+                }
+                Choose("Reihenfolge", $show.settings.order)
+            }
+            Section { Several(set: $show.settings.styles) { $0.symbol } } header: { Text("Stile") } footer: { Text("Mehrere Stile wechseln sich ab.") }
+            Section {
+                Toggle("Die schönsten Bilder bevorzugen", isOn: $show.settings.smartSelection)
+                Toggle("Belege und Dokumente auslassen", isOn: $show.settings.skipDocuments)
+                year("Ab Jahr", $show.settings.fromYear)
+                year("Bis Jahr", $show.settings.toYear)
+            } header: { Text("Auswahl") }
+            if !show.sessions.blocked.isEmpty {
+                Section { Button("\(show.sessions.blocked.count) ausgeblendete Bilder wieder zeigen") { show.sessions.unblockAll() } }
+            }
+        }
+    }
+
+    private func year(_ title: String, _ value: Binding<Int>) -> some View {
+        Picker(title, selection: value) {
+            Text("Egal").tag(0)
+            ForEach(model.discover.allYears, id: \.self) { Text(String($0)).tag($0) }
+            if value.wrappedValue > 0, !model.discover.allYears.contains(value.wrappedValue) { Text(String(value.wrappedValue)).tag(value.wrappedValue) }
+        }
+    }
+}
+
+private struct EffectSettings: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var show = model.show
+        Form {
+            Section { Toggle("Stimmung führt Regie", isOn: $show.settings.moodDirects) } footer: {
+                Text("Übergänge richten sich nach der Stimmung der Bilder. Ist die KI eingeschaltet, erkennt sie die Stimmung selbst.")
+            }
+            Section("Übergänge") { Several(set: $show.settings.transitions) }
+            Section {
+                Choose("Häufigkeit", $show.settings.effectFrequency)
+                if show.settings.effectFrequency != .off { Several(set: $show.settings.effects) }
+            } header: { Text("Fotoeffekte") } footer: { Text("Deine Originale bleiben unverändert.") }
+            Section("Bewegung") {
+                Choose("Licht, Staub und Filmkorn", $show.settings.atmosphere)
+                Toggle("Tiefeneffekt", isOn: $show.settings.depth)
+                VStack(alignment: .leading) {
+                    LabeledContent("Sanfter Zoom", value: show.settings.zoom.formatted(.percent.precision(.fractionLength(0))))
+                    Slider(value: $show.settings.zoom, in: 0...2, step: 0.25) { Text("Sanfter Zoom") }
+                }
+            }
+        }
+    }
+}
+
+private struct InfoSettings: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var show = model.show
+        Form {
+            Section {
+                Choose("Bildinfos", $show.settings.info)
+                Choose("Schriftgröße", $show.settings.textSize)
+                Toggle("Kameradaten", isOn: $show.settings.showCamera)
+                Toggle("Uhrzeit einblenden", isOn: $show.settings.showClock)
+            }
+            Section {
+                Toggle("Ortsnamen", isOn: $show.settings.showPlaces)
+                if show.settings.showPlaces {
+                    Toggle("Kleine Karte im Bild", isOn: $show.settings.miniMap)
+                    Choose("3D-Flug zu neuen Orten", $show.settings.mapFlights)
+                }
+            } header: { Text("Orte") } footer: { Text("Für Namen und Karten fragt iOS Apples Kartendienst mit den Koordinaten des Fotos.") }
+        }
+    }
+}
+
+private struct VideoSettings: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var show = model.show
+        Form {
+            Section {
+                Choose("Filmmomente", $show.settings.videos)
+                if show.settings.videos != .off {
+                    VStack(alignment: .leading) {
+                        LabeledContent("Höchstens", value: "\(Int(show.settings.clipLength)) Sekunden")
+                        Slider(value: $show.settings.clipLength, in: 3...15, step: 1) { Text("Höchstlänge") }
+                    }
+                    Toggle("Mit Ton", isOn: $show.settings.clipSound)
+                }
+            } footer: { Text("iOS sucht auf deinem Gerät die schönsten Stellen deiner Videos. Gezeigt werden nur diese kurzen Ausschnitte. Die Musik wird dabei leiser.") }
+        }
+    }
+}
+
+private struct AISettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var importing = false
 
     var body: some View {
         @Bindable var show = model.show
-        NavigationStack {
-            Form {
-                Section("Collagen") {
-                    Picker("Bilder auf einmal", selection: $show.settings.photosPerCollage) {
-                        Text("Automatisch").tag(0)
-                        ForEach(1...12, id: \.self) { Text("\($0)").tag($0) }
-                    }
-                    VStack(alignment: .leading) {
-                        LabeledContent("Anzeigedauer", value: "\(Int(show.settings.duration)) Sekunden")
-                        Slider(value: $show.settings.duration, in: 5...60, step: 1) { Text("Anzeigedauer") }
-                    }
-                    Picker("Reihenfolge", selection: $show.settings.order) { ForEach(ShowOrder.allCases) { Text($0.title).tag($0) } }
-                }
+        Form {
+            Section {
+                Choose("Texte schreiben mit", $show.settings.ai)
+                if show.settings.ai == .apple { LabeledContent("Status", value: CaptionService.appleStatus) }
+                if let error = show.captions.lastError { Text(error).font(.footnote).foregroundStyle(.secondary) }
+            } footer: { Text("Beide Modelle laufen vollständig auf deinem Gerät. Die Show wartet nie auf die KI: Der Text erscheint, sobald er fertig ist.") }
+            if show.settings.ai != .off {
                 Section {
-                    ForEach(CollageStyle.allCases) { style in
-                        Toggle(isOn: Binding(get: { show.settings.styles.contains(style) }, set: { on in
-                            if on { show.settings.styles.insert(style) } else if show.settings.styles.count > 1 { show.settings.styles.remove(style) }
-                        })) { Label(style.title, systemImage: style.symbol) }
-                    }
-                } header: { Text("Stile") } footer: { Text("Mehrere Stile wechseln sich ab.") }
-                Section {
-                    Picker("Bildinfos", selection: $show.settings.info) { ForEach(InfoMode.allCases) { Text($0.title).tag($0) } }
-                    Toggle("Orte", isOn: $show.settings.showPlaces)
-                    Toggle("Kameradaten", isOn: $show.settings.showCamera)
-                } header: { Text("Infos im Bild") } footer: {
-                    Text("Für Ortsnamen fragt iOS Apples Kartendienst mit den Koordinaten des Fotos. Kameradaten erscheinen, wenn das Original auf dem Gerät liegt.")
-                }
-                Section {
-                    Picker("Texte schreiben mit", selection: $show.settings.ai) { ForEach(AIProvider.allCases) { Text($0.title).tag($0) } }
-                    if show.settings.ai == .apple { LabeledContent("Status", value: CaptionService.appleStatus) }
-                    if show.settings.ai == .gemma { gemma }
-                    if let error = show.captions.lastError { Text(error).font(.footnote).foregroundStyle(.secondary) }
-                } header: { Text("KI-Texte") } footer: { Text("Beide Modelle laufen vollständig auf deinem Gerät. Die Show wartet nie auf die KI: Der Text erscheint, sobald er fertig ist.") }
-                Section {
-                    Picker("Musik", selection: $show.settings.music) { ForEach(MusicMode.allCases) { Text($0.title).tag($0) } }
-                    if show.settings.music == .single { Picker("Stück", selection: $show.settings.track) { ForEach(Track.allCases) { Text($0.title).tag($0) } } }
-                    if show.settings.music == .own {
-                        ForEach(show.music.ownFiles, id: \.self) { Text($0.deletingPathExtension().lastPathComponent) }
-                            .onDelete { $0.map { show.music.ownFiles[$0] }.forEach(show.music.removeOwn) }
-                        Button("Musikdateien hinzufügen", systemImage: "plus") { importingMusic = true }
-                            .fileImporter(isPresented: $importingMusic, allowedContentTypes: [.audio], allowsMultipleSelection: true) { if case .success(let urls) = $0 { show.music.importFiles(urls) } }
-                    }
-                    if show.settings.music != .off, show.settings.music != .external {
-                        Slider(value: $show.settings.volume, in: 0.05...1) { Text("Lautstärke") } minimumValueLabel: { Image(systemName: "speaker.fill") } maximumValueLabel: { Image(systemName: "speaker.wave.3.fill") }
-                    }
-                } header: { Text("Musik") } footer: { Text("Die sechs mitgelieferten Stücke wurden eigens für diese App erzeugt und sind frei von fremden Rechten.") }
-                Section {
-                    Picker("Personen aus", selection: $show.settings.peopleSource) { ForEach(PeopleSource.allCases) { Text($0.title).tag($0) } }
-                        .onChange(of: show.settings.peopleSource) { _, new in model.people.start(source: new) }
-                    LabeledContent("Zurzeit genutzt", value: model.people.usesApplePeople ? "Apple Fotos" : "Eigene Analyse")
-                    if !model.people.usesApplePeople { Button("Gesichter neu analysieren") { model.people.rescan() } }
-                } header: { Text("Personen") } footer: {
-                    Text("Der Zugriff auf die Personen aus Apple Fotos nutzt eine nicht dokumentierte Schnittstelle. Gibt iOS sie nicht frei, erkennt die App Gesichter selbst.")
-                }
+                    Choose("Anrede", $show.settings.voice)
+                    Choose("Ton", $show.settings.captionTone)
+                } footer: { Text("Namen vergibst du unter Personen. Formulierungen wie „2 Personen“ werden aussortiert.") }
             }
-            .navigationTitle("Einstellungen").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Fertig", systemImage: "checkmark") { dismiss() } }
+            if show.settings.ai == .gemma { Section("Google Gemma") { gemma } }
         }
-        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder private var gemma: some View {
@@ -78,12 +227,16 @@ struct SettingsView: View {
             switch store.status {
             case .missing: download("Gemma 4 E2B laden (2,5 GB)")
             case .downloading(let p):
-                VStack(alignment: .leading) {
-                    ProgressView(value: p) { Text("Gemma wird geladen: \(Int(p * 100)) %").monospacedDigit() }
-                    Text("Bitte die App dabei geöffnet lassen.").font(.footnote).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    ProgressView(value: p) { Text("Gemma wird geladen: \(Int(p * 100)) %").monospacedDigit() }.tint(Theme.gold)
+                    Text("Läuft im Hintergrund weiter. Du kannst die App verlassen, aber wische sie nicht aus der App-Übersicht.").font(.footnote).foregroundStyle(.secondary)
                 }
-                Button("Abbrechen", role: .cancel) { store.cancelDownload() }
-            case .checking: HStack { ProgressView(); Text("Datei wird geprüft …") }
+                Button("Anhalten", systemImage: "pause") { store.pauseDownload() }
+                Button("Abbrechen", role: .destructive) { store.cancelDownload() }
+            case .paused:
+                Button("Download fortsetzen", systemImage: "play") { store.startDownload() }
+                Button("Verwerfen", role: .destructive) { store.cancelDownload() }
+            case .checking: HStack(spacing: 10) { ProgressView(); Text("Datei wird geprüft …") }
             case .ready:
                 LabeledContent("Modell", value: store.modelName ?? "Gemma")
                 Button("Modell löschen", role: .destructive) { Task { await store.delete() } }
@@ -96,9 +249,54 @@ struct SettingsView: View {
 
     @ViewBuilder private func download(_ title: String) -> some View {
         Button(title, systemImage: "arrow.down.circle") { model.show.captions.gemma.startDownload() }
-        Button("Eigenes Gemma-Modell wählen (.litertlm)", systemImage: "folder") { importingModel = true }
-            .fileImporter(isPresented: $importingModel, allowedContentTypes: [UTType(filenameExtension: "litertlm") ?? .data, .data]) {
+        Button("Eigenes Gemma-Modell wählen (.litertlm)", systemImage: "folder") { importing = true }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "litertlm") ?? .data, .data]) {
                 if case .success(let url) = $0 { Task { await model.show.captions.gemma.importModel(url) } }
             }
+    }
+}
+
+private struct MusicSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var importing = false
+    var body: some View {
+        @Bindable var show = model.show
+        Form {
+            Section {
+                Choose("Musik", $show.settings.music)
+                if show.settings.music == .single { Picker("Stück", selection: $show.settings.track) { ForEach(Track.allCases) { Text($0.title).tag($0) } } }
+                if show.settings.music != .off, show.settings.music != .external {
+                    Slider(value: $show.settings.volume, in: 0.05...1) { Text("Lautstärke") } minimumValueLabel: { Image(systemName: "speaker.fill") } maximumValueLabel: { Image(systemName: "speaker.wave.3.fill") }
+                }
+            } footer: { Text("Die sechs mitgelieferten Stücke wurden eigens für diese App erzeugt und sind frei von fremden Rechten.") }
+            if show.settings.music == .own {
+                Section("Eigene Dateien") {
+                    ForEach(show.music.ownFiles, id: \.self) { Text($0.deletingPathExtension().lastPathComponent) }.onDelete { $0.map { show.music.ownFiles[$0] }.forEach(show.music.removeOwn) }
+                    Button("Musikdateien hinzufügen", systemImage: "plus") { importing = true }
+                        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) { if case .success(let urls) = $0 { show.music.importFiles(urls) } }
+                }
+            }
+        }
+    }
+}
+
+private struct LibrarySettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var asksReset = false
+    var body: some View {
+        @Bindable var show = model.show
+        Form {
+            Section { IndexStatus() }
+            Section {
+                Toggle("Im Hintergrund weiterarbeiten", isOn: $show.settings.backgroundWork)
+                Toggle("Auch während der Show", isOn: $show.settings.indexDuringShow)
+            } footer: { Text("iOS zeigt dafür einen eigenen Fortschrittsbalken und entscheidet, wie lange die App arbeiten darf. Nachts beim Laden geht es von selbst weiter.") }
+            Section {
+                Choose("Personen aus", $show.settings.peopleSource).onChange(of: show.settings.peopleSource) { model.changePeopleSource() }
+                LabeledContent("Zurzeit genutzt", value: model.people.usesApplePeople ? "Apple Fotos" : "Eigene Analyse")
+            } footer: { Text("Der Zugriff auf die Personen aus Apple Fotos nutzt eine nicht dokumentierte Schnittstelle. Gibt iOS sie nicht frei, erkennt die App Gesichter selbst.") }
+            Section { Button("Alles neu analysieren", role: .destructive) { asksReset = true } }
+                .confirmationDialog("Der bisherige Stand der Analyse wird gelöscht. Deine Fotos und Namen bleiben erhalten.", isPresented: $asksReset, titleVisibility: .visible) { Button("Neu analysieren", role: .destructive) { model.reindex() } }
+        }
     }
 }

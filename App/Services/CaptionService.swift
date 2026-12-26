@@ -3,28 +3,34 @@ import FoundationModels
 import LiteRTLM
 import UIKit
 
+@Generable enum GeneratedMood { case ruhig, froehlich, romantisch, abenteuerlich, festlich, nostalgisch }
+
 @Generable struct GeneratedCaption {
-    @Guide(description: "Poetische Überschrift auf Deutsch, höchstens vier Wörter, ohne Anführungszeichen")
+    @Guide(description: "Das konkreteste, schönste Detail der Bilder in wenigen Stichworten")
+    var detail: String
+    @Guide(description: "Überschrift auf Deutsch, höchstens fünf Wörter, ohne Punkt")
     var titel: String
-    @Guide(description: "Ein warmer Satz auf Deutsch zu dem, was auf den Fotos zu sehen ist, höchstens 14 Wörter")
+    @Guide(description: "Ein Satz auf Deutsch, höchstens 14 Wörter, der sich wie eine Erinnerung anfühlt")
     var satz: String
+    @Guide(description: "Die Stimmung des Augenblicks")
+    var stimmung: GeneratedMood
 }
 
+/// Schreibt Bildtexte und bestimmt die Stimmung – vollständig auf dem Gerät.
 @MainActor @Observable final class CaptionService {
+    struct Answer { var caption: Caption; var mood: Mood? }
+
     private(set) var lastError: String?
+    private(set) var written = 0
     let gemma = GemmaStore()
     private var busy = false
-    private var task: Task<Caption?, Never>?
-
-    private static let rules = """
-        Du schreibst kurze Bildunterschriften für ein privates Fotoalbum. Schreibe auf Deutsch, warm und natürlich, nie kitschig. \
-        Beschreibe nur, was wirklich zu sehen ist oder in den Angaben steht. Erfinde keine Namen, Orte oder Anlässe. \
-        Nenne Personen nur, wenn eindeutig ist, wer zu sehen ist.
-        """
+    private var task: Task<Answer?, Never>?
 
     static var appleStatus: String {
         switch SystemLanguageModel.default.availability {
-        case .available: SystemLanguageModel.default.supportsLocale(Locale(identifier: "de_DE")) ? "Bereit" : "Unterstützt gerade kein Deutsch"
+        case .available:
+            SystemLanguageModel.default.supportsLocale(Locale(identifier: "de_DE"))
+                ? (SystemLanguageModel.default.capabilities.contains(.vision) ? "Bereit, sieht deine Fotos" : "Bereit") : "Unterstützt gerade kein Deutsch"
         case .unavailable(.deviceNotEligible): "Dieses Gerät unterstützt Apple Intelligence nicht"
         case .unavailable(.appleIntelligenceNotEnabled): "Bitte Apple Intelligence in den iOS-Einstellungen einschalten"
         case .unavailable(.modelNotReady): "Das Modell wird von iOS noch geladen"
@@ -35,20 +41,27 @@ import UIKit
     func cancel() { task?.cancel() }
 
     /// Liefert `nil`, wenn das Modell fehlt oder noch beschäftigt ist – die Show wartet nie auf die KI.
-    func caption(images: [UIImage], facts: [String], provider: AIProvider) async -> Caption? {
+    func caption(images: [UIImage], facts: CaptionPrompt.Facts, settings: ShowSettings) async -> Answer? {
         guard !busy, ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return nil }
         busy = true
         defer { busy = false }
-        let prompt = "Angaben: " + facts.joined(separator: "; ")
-        let job = Task { () -> Caption? in
+        let rules = CaptionPrompt.rules(voice: settings.voice, tone: settings.captionTone)
+        let prompt = CaptionPrompt.text(facts, voice: settings.voice)
+        let job = Task { () -> Answer? in
             do {
-                let result: Caption? = switch provider {
-                case .off: nil
-                case .apple: try await Self.apple(images, prompt)
-                case .gemma: try await gemma.caption(images.first, system: Self.rules, prompt: prompt)
+                // Klingt der erste Versuch nach Bildbeschreibung, gibt es genau einen zweiten.
+                for attempt in 0..<2 {
+                    try Task.checkCancellation()
+                    let p = attempt == 0 ? prompt : prompt + "\nWichtig: Beschreibe niemanden von außen und erwähne keine Fotos. Erzähl es wie eine gemeinsame Erinnerung."
+                    let answer: Answer? = switch settings.ai {
+                    case .off: nil
+                    case .apple: try await Self.apple(images, rules: rules, prompt: p)
+                    case .gemma: try await gemma.caption(images.first, system: rules, prompt: p)
+                    }
+                    guard let answer else { return nil }
+                    if CaptionPrompt.isLovely(answer.caption) { lastError = nil; written += 1; return answer }
                 }
-                lastError = nil
-                return result
+                return nil
             } catch {
                 if !(error is CancellationError) { lastError = error.localizedDescription }
                 return nil
@@ -58,50 +71,40 @@ import UIKit
         return await job.value
     }
 
-    private static func apple(_ images: [UIImage], _ prompt: String) async throws -> Caption? {
+    private static func apple(_ images: [UIImage], rules: String, prompt: String) async throws -> Answer? {
         let model = SystemLanguageModel.default
         guard model.isAvailable, model.supportsLocale(Locale(identifier: "de_DE")) else { return nil }
         let session = LanguageModelSession(model: model, instructions: rules)
         var pictures: [CGImage] = []
         if model.capabilities.contains(.vision) {
-            for image in images { if let cg = await image.byPreparingThumbnail(ofSize: fit(image.size, 768))?.cgImage { pictures.append(cg) } }
+            for image in images.prefix(3) { if let cg = await image.byPreparingThumbnail(ofSize: fit(image.size, 768))?.cgImage { pictures.append(cg) } }
         }
-        let answer = try await session.respond(generating: GeneratedCaption.self, options: GenerationOptions(temperature: 0.7, maximumResponseTokens: 160)) {
+        let answer = try await session.respond(generating: GeneratedCaption.self, options: GenerationOptions(temperature: 0.8, maximumResponseTokens: 240)) {
             prompt
             for picture in pictures { Attachment(picture) }
+        }.content
+        let mood: Mood = switch answer.stimmung {
+        case .ruhig: .calm
+        case .froehlich: .joyful
+        case .romantisch: .romantic
+        case .abenteuerlich: .adventure
+        case .festlich: .festive
+        case .nostalgisch: .nostalgic
         }
-        return clean(answer.content.titel, answer.content.satz)
+        return CaptionPrompt.clean(answer.titel, answer.satz).map { Answer(caption: $0, mood: mood) }
     }
 
     nonisolated static func fit(_ s: CGSize, _ edge: CGFloat) -> CGSize {
         let k = min(1, edge / max(s.width, s.height, 1))
         return CGSize(width: s.width * k, height: s.height * k)
     }
-
-    nonisolated static func clean(_ title: String, _ text: String) -> Caption? {
-        let junk = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"„“”*#"))
-        let t = title.trimmingCharacters(in: junk), s = text.trimmingCharacters(in: junk)
-        guard !t.isEmpty, t.count <= 60, s.count <= 200 else { return nil }
-        return Caption(title: t, text: s)
-    }
-
-    /// Erwartet „TITEL: …“ und „SATZ: …“.
-    nonisolated static func parse(_ raw: String) -> Caption? {
-        var title = "", text = ""
-        for line in raw.components(separatedBy: .newlines) {
-            let l = line.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "*#")))
-            if l.uppercased().hasPrefix("TITEL:") { title = String(l.dropFirst(6)) }
-            if l.uppercased().hasPrefix("SATZ:") { text = String(l.dropFirst(5)) }
-        }
-        return clean(title, text)
-    }
 }
 
-/// Lädt und betreibt ein Gemma-Modell vollständig lokal (Google LiteRT-LM).
+/// Verwaltet ein Gemma-Modell, das vollständig lokal läuft (Google LiteRT-LM).
 @MainActor @Observable final class GemmaStore {
-    enum Status: Equatable { case missing, downloading(Double), checking, ready, failed(String) }
+    enum Status: Equatable { case missing, downloading(Double), paused, checking, ready, failed(String) }
 
-    static let size: Int64 = 2_481_831_936
+    nonisolated static let size: Int64 = 2_481_831_936
     private static let sha = "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415"
     private static let source = URL(string: "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm?download=true")!
     private static let folder = URL.applicationSupportDirectory.appending(path: "Gemma", directoryHint: .isDirectory)
@@ -109,12 +112,28 @@ import UIKit
     private(set) var status = Status.missing
     private(set) var modelName: String?
     private let runner = GemmaRunner()
-    private var download: Task<Void, Never>?
 
     /// Gemma 4 E2B braucht rund 8 GB Arbeitsspeicher im Gerät.
     static var isSupported: Bool { ProcessInfo.processInfo.physicalMemory > 7_000_000_000 }
 
-    init() { refresh() }
+    init() {
+        refresh()
+        ModelDownload.shared.onEvent = { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .progress(let p):
+                self.status = .downloading(p)
+                BackgroundWork.shared.update(.gemma, fraction: p, subtitle: "\(Int(p * 100)) % geladen")
+            case .finished(let url): Task { await self.verify(url) }
+            case .failed(let message, let canResume):
+                self.status = canResume ? .paused : .failed(message)
+                BackgroundWork.shared.finish(.gemma, success: false)
+            }
+        }
+    }
+
+    /// Wurde die App während der Prüfung beendet, wird sie jetzt nachgeholt.
+    func finishPending() { if FileManager.default.fileExists(atPath: ModelDownload.kept.path(percentEncoded: false)), status != .checking { Task { await verify(ModelDownload.kept) } } }
 
     private var file: URL? {
         (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil))?.first { $0.pathExtension == "litertlm" }
@@ -122,29 +141,31 @@ import UIKit
 
     private func refresh() {
         modelName = file?.deletingPathExtension().lastPathComponent
-        status = file == nil ? .missing : .ready
+        status = file != nil ? .ready : ModelDownload.shared.hasResumeData ? .paused : .missing
     }
 
     func startDownload() {
-        guard download == nil else { return }
         status = .downloading(0)
-        download = Task {
-            defer { download = nil }
-            do {
-                let temp = try await Downloader.fetch(Self.source) { p in Task { @MainActor in if case .downloading = self.status { self.status = .downloading(p) } } }
-                status = .checking
-                guard try await Self.hash(temp) == Self.sha else {
-                    try? FileManager.default.removeItem(at: temp)
-                    status = .failed("Die geladene Datei ist beschädigt. Bitte erneut versuchen."); return
-                }
-                try await install(temp, name: "gemma-4-E2B-it")
-            } catch is CancellationError { refresh()
-            } catch let e as URLError where e.code == .cancelled { refresh()
-            } catch { status = .failed(error.localizedDescription) }
-        }
+        BackgroundWork.shared.request(.gemma, title: "Gemma wird geladen", subtitle: "2,5 GB")
+        ModelDownload.shared.start(Self.source)
     }
 
-    func cancelDownload() { download?.cancel() }
+    func pauseDownload() { ModelDownload.shared.pause() }
+    func cancelDownload() { ModelDownload.shared.discard(); BackgroundWork.shared.finish(.gemma, success: false); refresh() }
+
+    private func verify(_ temp: URL) async {
+        status = .checking
+        do {
+            guard try await Self.hash(temp) == Self.sha else {
+                try? FileManager.default.removeItem(at: temp)
+                status = .failed("Die geladene Datei ist beschädigt. Bitte erneut versuchen.")
+                BackgroundWork.shared.finish(.gemma, success: false)
+                return
+            }
+            try await install(temp, name: "gemma-4-E2B-it")
+            BackgroundWork.shared.finish(.gemma, success: true)
+        } catch { status = .failed(error.localizedDescription); BackgroundWork.shared.finish(.gemma, success: false) }
+    }
 
     func importModel(_ url: URL) async {
         status = .checking
@@ -176,12 +197,17 @@ import UIKit
 
     func unload() async { await runner.unload() }
 
-    func caption(_ image: UIImage?, system: String, prompt: String) async throws -> Caption? {
+    func caption(_ image: UIImage?, system: String, prompt: String) async throws -> CaptionService.Answer? {
         guard Self.isSupported, status == .ready, let file, UIApplication.shared.applicationState == .active else { return nil }
         let small: UIImage? = if let image { await image.byPreparingThumbnail(ofSize: CaptionService.fit(image.size, 768)) } else { nil }
-        let text = prompt + "\nAntworte in genau zwei Zeilen:\nTITEL: Überschrift mit höchstens vier Wörtern\nSATZ: ein Satz mit höchstens 14 Wörtern"
+        let text = prompt + """
+            \n\nAntworte in genau drei Zeilen:
+            TITEL: Überschrift mit höchstens fünf Wörtern
+            SATZ: ein Satz mit höchstens 14 Wörtern, der sich wie eine Erinnerung anfühlt
+            STIMMUNG: ruhig, fröhlich, romantisch, abenteuerlich, festlich oder nostalgisch
+            """
         let raw = try await runner.run(model: file.path(percentEncoded: false), system: system, prompt: text, jpeg: small?.jpegData(compressionQuality: 0.85))
-        return CaptionService.parse(raw)
+        return CaptionPrompt.parse(raw).map { CaptionService.Answer(caption: $0.0, mood: $0.1) }
     }
 
     @concurrent private static func hash(_ url: URL) async throws -> String {
@@ -215,40 +241,6 @@ actor GemmaRunner {
         var parts: [Content] = []
         if let jpeg { parts.append(.imageData(jpeg)) }
         parts.append(.text(prompt))
-        return try await chat.sendMessage(Message(contents: parts), maxOutputTokens: 120).toString
+        return try await chat.sendMessage(Message(contents: parts), maxOutputTokens: 160).toString
     }
-}
-
-private final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    private var continuation: CheckedContinuation<URL, Error>?
-    private let progress: @Sendable (Double) -> Void
-    private var lastStep = -1
-
-    private init(_ progress: @escaping @Sendable (Double) -> Void) { self.progress = progress }
-
-    static func fetch(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        let delegate = Downloader(progress)
-        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        let task = session.downloadTask(with: url)
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { c in delegate.continuation = c; task.resume() }
-        } onCancel: { task.cancel() }
-    }
-
-    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didWriteData: Int64, totalBytesWritten w: Int64, totalBytesExpectedToWrite e: Int64) {
-        let p = Double(w) / Double(e > 0 ? e : GemmaStore.size), step = Int(p * 200)
-        if step != lastStep { lastStep = step; progress(p) }
-    }
-
-    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else { finish(.failure(URLError(.badServerResponse))); return }
-        let kept = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        finish(Result { try FileManager.default.moveItem(at: location, to: kept); return kept })
-    }
-
-    func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) { if let error { finish(.failure(error)) } }
-
-    private func finish(_ r: Result<URL, Error>) { continuation?.resume(with: r); continuation = nil }
 }

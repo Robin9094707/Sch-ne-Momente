@@ -10,6 +10,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Schlüssel: id, name, count, asset (PHAsset), x, y, size (normiert, Ursprung unten links)
 + (NSArray<NSDictionary<NSString *, id> *> *)persons;
 + (NSArray<PHAsset *> *)assetsForPersonIdentifier:(NSString *)identifier;
+/// Kennungen der Personen, die Apple Fotos auf diesem Bild erkannt hat.
++ (NSArray<NSString *> *)personIdentifiersInAsset:(PHAsset *)asset;
 @end
 
 NS_ASSUME_NONNULL_END

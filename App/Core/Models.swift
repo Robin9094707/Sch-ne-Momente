@@ -1,8 +1,13 @@
+import CoreLocation
 import Photos
 import SwiftUI
 
-enum CollageStyle: String, Codable, CaseIterable, Identifiable {
-    case mosaic, hero, prints, editorial
+// MARK: Auswahlmöglichkeiten
+
+protocol Titled: CaseIterable, Identifiable, Hashable { var title: String { get } }
+
+enum CollageStyle: String, Codable, Titled {
+    case mosaic, hero, prints, editorial, film, gallery
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -10,6 +15,8 @@ enum CollageStyle: String, Codable, CaseIterable, Identifiable {
         case .hero: "Großes Bild"
         case .prints: "Fotoabzüge"
         case .editorial: "Magazin"
+        case .film: "Filmstreifen"
+        case .gallery: "Galerie"
         }
     }
     var symbol: String {
@@ -18,11 +25,13 @@ enum CollageStyle: String, Codable, CaseIterable, Identifiable {
         case .hero: "photo"
         case .prints: "photo.stack"
         case .editorial: "text.below.photo"
+        case .film: "film"
+        case .gallery: "square.stack.3d.down.right"
         }
     }
 }
 
-enum ShowOrder: String, Codable, CaseIterable, Identifiable {
+enum ShowOrder: String, Codable, Titled {
     case story, random, oldest, newest, today
     var id: String { rawValue }
     var title: String {
@@ -36,24 +45,54 @@ enum ShowOrder: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum InfoMode: String, Codable, CaseIterable, Identifiable {
+enum InfoMode: String, Codable, Titled {
     case always, sometimes, off
     var id: String { rawValue }
     var title: String { switch self { case .always: "Immer"; case .sometimes: "Zwischendurch"; case .off: "Aus" } }
 }
 
-enum AIProvider: String, Codable, CaseIterable, Identifiable {
+/// Wie oft etwas vorkommt (Effekte, Kartenflüge, Videos).
+enum Frequency: String, Codable, Titled {
+    case off, rare, normal, often
+    var id: String { rawValue }
+    var title: String { switch self { case .off: "Aus"; case .rare: "Selten"; case .normal: "Manchmal"; case .often: "Oft" } }
+    var chance: Double { switch self { case .off: 0; case .rare: 0.15; case .normal: 0.35; case .often: 0.7 } }
+    /// Mindestabstand in Collagen, zum Beispiel zwischen zwei Videos.
+    var spacing: Int { switch self { case .off: .max; case .rare: 14; case .normal: 7; case .often: 3 } }
+}
+
+enum AIProvider: String, Codable, Titled {
     case off, apple, gemma
     var id: String { rawValue }
     var title: String { switch self { case .off: "Aus"; case .apple: "Apple Intelligence"; case .gemma: "Google Gemma" } }
 }
 
-enum MusicMode: String, Codable, CaseIterable, Identifiable {
+enum CaptionVoice: String, Codable, Titled {
+    case names, you, neutral
+    var id: String { rawValue }
+    var title: String { switch self { case .names: "Mit Namen, sonst „ihr“"; case .you: "Immer „ihr“ und „euch“"; case .neutral: "Ohne Anrede" } }
+}
+
+enum CaptionTone: String, Codable, Titled {
+    case warm, funny, poetic, short
+    var id: String { rawValue }
+    var title: String { switch self { case .warm: "Herzlich"; case .funny: "Humorvoll"; case .poetic: "Poetisch"; case .short: "Kurz und klar" } }
+    var instruction: String {
+        switch self {
+        case .warm: "Schreibe herzlich und vertraut, wie in einem liebevoll geführten Familienalbum."
+        case .funny: "Schreibe mit liebevollem Augenzwinkern, nie spöttisch."
+        case .poetic: "Schreibe bildhaft und ruhig, ohne Kitsch."
+        case .short: "Schreibe knapp und klar."
+        }
+    }
+}
+
+enum MusicMode: String, Codable, Titled {
     case auto, single, own, external, off
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .auto: "Passend zu den Bildern"
+        case .auto: "Passend zur Stimmung"
         case .single: "Ein Stück"
         case .own: "Eigene Dateien"
         case .external: "Musik-App weiterlaufen lassen"
@@ -62,31 +101,118 @@ enum MusicMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum PeopleSource: String, Codable, CaseIterable, Identifiable {
+enum PeopleSource: String, Codable, Titled {
     case auto, analysis
     var id: String { rawValue }
     var title: String { switch self { case .auto: "Apple Fotos, sonst eigene Analyse"; case .analysis: "Immer eigene Analyse" } }
 }
+
+enum TextSize: String, Codable, Titled {
+    case small, normal, large
+    var id: String { rawValue }
+    var title: String { switch self { case .small: "Klein"; case .normal: "Normal"; case .large: "Groß" } }
+    var factor: CGFloat { switch self { case .small: 0.82; case .normal: 1; case .large: 1.25 } }
+}
+
+/// Stimmung eines Augenblicks. Bestimmt Übergang, Effekt, Atmosphäre und Musik.
+enum Mood: String, Codable, Titled {
+    case calm, joyful, romantic, adventure, festive, nostalgic
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .calm: "ruhig"
+        case .joyful: "fröhlich"
+        case .romantic: "romantisch"
+        case .adventure: "abenteuerlich"
+        case .festive: "festlich"
+        case .nostalgic: "nostalgisch"
+        }
+    }
+
+    init?(word: String) {
+        let w = word.lowercased()
+        guard let hit = Mood.allCases.first(where: { w.contains($0.title.prefix(5)) }) else { return nil }
+        self = hit
+    }
+
+    /// Schätzung ohne KI – aus Bildinhalt, Licht und Alter der Aufnahme.
+    static func guess(tags: [String], tone: Tone, date: Date?) -> Mood {
+        let t = Set(tags)
+        func has(_ topic: Topic) -> Bool { !t.isDisjoint(with: topic.labels) }
+        if has(.party) || has(.christmas) { return .festive }
+        if has(.sunset) { return .romantic }
+        if has(.mountains) || has(.snow) || has(.city) { return .adventure }
+        if has(.beach) || has(.animals) { return .joyful }
+        let years = date.map { Calendar.current.dateComponents([.year], from: $0, to: .now).year ?? 0 } ?? 0
+        if years >= 8 { return .nostalgic }
+        if tone.brightness < 0.28 { return .calm }
+        return tone.warmth > 0.14 ? .romantic : tone.brightness > 0.5 ? .joyful : .calm
+    }
+}
+
+// MARK: Einstellungen
 
 struct ShowSettings: Codable, Equatable {
     var photosPerCollage = 0 // 0 = automatisch
     var duration = 12.0
     var styles: Set<CollageStyle> = Set(CollageStyle.allCases)
     var order = ShowOrder.story
+    var smartSelection = true
+    var skipDocuments = true
+    var fromYear = 0
+    var toYear = 0
+
+    var transitions: Set<SlideTransition> = Set(SlideTransition.allCases)
+    var moodDirects = true
+    var effects: Set<PhotoEffect> = Set(PhotoEffect.allCases)
+    var effectFrequency = Frequency.rare
+    var atmosphere = Frequency.normal
+    var depth = true
+    var zoom = 1.0
+
     var info = InfoMode.always
     var showPlaces = true
     var showCamera = true
+    var showClock = false
+    var textSize = TextSize.normal
+    var mapFlights = Frequency.normal
+    var miniMap = true
+
+    var videos = Frequency.normal
+    var clipLength = 8.0
+    var clipSound = true
+
     var ai = AIProvider.apple
+    var voice = CaptionVoice.names
+    var captionTone = CaptionTone.warm
+
     var music = MusicMode.auto
     var track = Track.goldenestunde
     var volume = 0.6
-    var peopleSource = PeopleSource.auto
 
-    static func load() -> ShowSettings {
-        UserDefaults.standard.data(forKey: "settings").flatMap { try? JSONDecoder().decode(ShowSettings.self, from: $0) } ?? ShowSettings()
+    var peopleSource = PeopleSource.auto
+    var backgroundWork = true
+    var indexDuringShow = true
+
+    /// Neue Felder bekommen ihren Standardwert, alte Einstellungen bleiben bei Updates erhalten.
+    static func decode(_ data: Data) -> ShowSettings {
+        let fresh = ShowSettings()
+        guard let saved = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let base = try? JSONEncoder().encode(fresh), var merged = (try? JSONSerialization.jsonObject(with: base)) as? [String: Any] else { return fresh }
+        for (key, value) in saved where merged[key] != nil {
+            var attempt = merged
+            attempt[key] = value
+            // Nur übernehmen, was heute noch gültig ist.
+            if let d = try? JSONSerialization.data(withJSONObject: attempt), (try? JSONDecoder().decode(ShowSettings.self, from: d)) != nil { merged = attempt }
+        }
+        return (try? JSONSerialization.data(withJSONObject: merged)).flatMap { try? JSONDecoder().decode(ShowSettings.self, from: $0) } ?? fresh
     }
+
+    static func load() -> ShowSettings { UserDefaults.standard.data(forKey: "settings").map(decode) ?? ShowSettings() }
     func save() { UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: "settings") }
 }
+
+// MARK: Personen und Quellen
 
 struct Person: Identifiable, Hashable {
     let id: String
@@ -97,9 +223,83 @@ struct Person: Identifiable, Hashable {
     var keyFace: CGRect
 }
 
-enum ShowSource: Hashable {
-    case people, all, favorites, album(String), picked
+enum ShowSource: Codable, Hashable {
+    case people([String], together: Bool)
+    case all, favorites, onThisDay
+    case album(String), year(Int), topic(Topic), place(String)
+    case picked([String])
+
+    /// Eindeutiger Schlüssel, unter dem der Fortschritt gespeichert wird.
+    var key: String {
+        switch self {
+        case .people(let ids, let together): "people:\(together):" + ids.sorted().joined(separator: ",")
+        case .all: "all"
+        case .favorites: "favorites"
+        case .onThisDay: "day:" + Date.now.formatted(.iso8601.year().month().day())
+        case .album(let id): "album:" + id
+        case .year(let y): "year:\(y)"
+        case .topic(let t): "topic:" + t.rawValue
+        case .place(let id): "place:" + id
+        case .picked(let ids): "picked:\(ids.count):" + (ids.first ?? "")
+        }
+    }
 }
+
+/// Themen, die aus der Bilderkennung entstehen. Die Bezeichner stammen aus Apples Vision-Taxonomie.
+enum Topic: String, Codable, Titled {
+    case beach, mountains, snow, sunset, party, food, animals, city, flowers, christmas, concert, water
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .beach: "Am Meer"
+        case .mountains: "In den Bergen"
+        case .snow: "Schneetage"
+        case .sunset: "Abendhimmel"
+        case .party: "Wir feiern"
+        case .food: "Genussmomente"
+        case .animals: "Tierische Freunde"
+        case .city: "In der Stadt"
+        case .flowers: "Alles blüht"
+        case .christmas: "Weihnachten"
+        case .concert: "Bühne frei"
+        case .water: "Am Wasser"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .beach: "beach.umbrella.fill"
+        case .mountains: "mountain.2.fill"
+        case .snow: "snowflake"
+        case .sunset: "sunset.fill"
+        case .party: "birthday.cake.fill"
+        case .food: "fork.knife"
+        case .animals: "pawprint.fill"
+        case .city: "building.2.fill"
+        case .flowers: "camera.macro"
+        case .christmas: "gift.fill"
+        case .concert: "music.mic"
+        case .water: "water.waves"
+        }
+    }
+    var labels: Set<String> {
+        switch self {
+        case .beach: ["beach", "ocean", "shore", "sand"]
+        case .mountains: ["mountain", "hill", "cliff", "canyon"]
+        case .snow: ["snow", "skiing", "snowboarding", "snowman", "sled"]
+        case .sunset: ["sunset_sunrise"]
+        case .party: ["celebration", "birthday_cake", "cake", "balloon", "fireworks", "wedding", "candle", "party"]
+        case .food: ["food", "meal", "dessert", "pizza", "coffee", "drink"]
+        case .animals: ["dog", "cat", "horse", "bird", "animal"]
+        case .city: ["cityscape", "skyscraper", "street", "bridge", "castle"]
+        case .flowers: ["flower", "blossom", "garden", "rose", "sunflower"]
+        case .christmas: ["christmas_tree", "christmas_decoration", "santa_claus"]
+        case .concert: ["concert", "stage", "performance"]
+        case .water: ["lake", "river", "waterfall", "swimming_pool", "boat"]
+        }
+    }
+}
+
+// MARK: Folien
 
 struct SlideItem: Identifiable {
     let asset: PHAsset
@@ -115,23 +315,61 @@ struct SlideInfo {
     var title = ""
     var subtitle = ""
     var camera: String?
+    var coordinate: CLLocationCoordinate2D?
+}
+
+struct PlaceCard {
+    let coordinate: CLLocationCoordinate2D
+    let name: String
+    let date: String
+    let seed: UInt64
+}
+
+struct ClipPlayback {
+    let asset: AVAsset
+    let range: CMTimeRange
+    let aspect: CGFloat
 }
 
 @MainActor @Observable final class Slide: Identifiable {
+    enum Content { case photos(CollageStyle), place(PlaceCard), clip(ClipPlayback) }
+
     let id = UUID()
+    let content: Content
     let items: [SlideItem]
-    let style: CollageStyle
     let seed: UInt64
     let backdrop: UIImage?
     let tone: Tone
     let showsInfo: Bool
+    /// Freigestelltes Hauptmotiv für den Tiefeneffekt.
+    let cutout: UIImage?
+    let assetIDs: [String]
+    let date: Date?
     var info: SlideInfo
+    var mood: Mood
+    var atmosphere: Atmosphere?
     var caption: Caption?
+    var miniMap: UIImage?
+    /// Werden erst beim Einblenden festgelegt, damit die KI noch mitreden kann.
+    var transition = SlideTransition.fade
+    var order = 0
     @ObservationIgnored private var layouts: [String: [CGRect]] = [:]
 
-    init(items: [SlideItem], style: CollageStyle, seed: UInt64, backdrop: UIImage?, tone: Tone, showsInfo: Bool, info: SlideInfo) {
-        self.items = items; self.style = style; self.seed = seed
-        self.backdrop = backdrop; self.tone = tone; self.showsInfo = showsInfo; self.info = info
+    init(content: Content, items: [SlideItem] = [], backdrop: UIImage? = nil, tone: Tone = Tone(), showsInfo: Bool = true, cutout: UIImage? = nil,
+         assetIDs: [String] = [], date: Date? = nil, info: SlideInfo = SlideInfo(), mood: Mood = .calm, atmosphere: Atmosphere? = nil) {
+        self.content = content; self.items = items; self.backdrop = backdrop; self.tone = tone; self.showsInfo = showsInfo; self.cutout = cutout
+        self.assetIDs = assetIDs; self.date = date; self.info = info; self.mood = mood; self.atmosphere = atmosphere
+        seed = .random(in: 0...UInt64.max)
+    }
+
+    var style: CollageStyle? { if case .photos(let s) = content { s } else { nil } }
+
+    func duration(_ standard: Double) -> Double {
+        switch content {
+        case .photos: standard
+        case .place: 9
+        case .clip(let c): max(3, c.range.duration.seconds)
+        }
     }
 
     func layout(in size: CGSize, gap: CGFloat, margin: CGFloat) -> [CGRect] {
@@ -144,8 +382,9 @@ struct SlideInfo {
 }
 
 /// Durchschnittliche Farbstimmung eines Fotos.
-struct Tone {
+struct Tone: Codable, Equatable {
     var red = 0.4, green = 0.35, blue = 0.3
     var brightness: Double { 0.3 * red + 0.59 * green + 0.11 * blue }
     var warmth: Double { red - blue }
+    var color: Color { Color(red: red, green: green, blue: blue) }
 }

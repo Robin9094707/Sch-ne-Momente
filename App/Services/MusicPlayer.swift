@@ -15,16 +15,15 @@ enum Track: String, Codable, CaseIterable, Identifiable {
     }
     var url: URL? { Bundle.main.url(forResource: rawValue, withExtension: "m4a") }
 
-    /// Musik passend zu Licht, Farbe, Jahres- und Uhrzeit der Bilder.
-    static func matching(_ tone: Tone, date: Date?) -> [Track] {
-        let c = Calendar.current
-        let hour = date.map { c.component(.hour, from: $0) } ?? 14, month = date.map { c.component(.month, from: $0) } ?? 6
-        let years = date.map { c.dateComponents([.year], from: $0, to: .now).year ?? 0 } ?? 0
-        if tone.brightness < 0.25 || hour >= 21 || hour < 5 { return [.abendruhe, .erinnerung] }
-        if hour < 10 { return [.morgenlicht, .fernweh] }
-        if tone.warmth > 0.12 || hour >= 18 { return [.goldenestunde, .erinnerung] }
-        if (5...9).contains(month), tone.brightness > 0.4 { return [.sommertag, .fernweh] }
-        return years > 5 ? [.erinnerung, .morgenlicht] : [.fernweh, .goldenestunde]
+    static func matching(_ mood: Mood) -> [Track] {
+        switch mood {
+        case .calm: [.abendruhe, .morgenlicht]
+        case .joyful: [.sommertag, .morgenlicht]
+        case .romantic: [.goldenestunde, .abendruhe]
+        case .adventure: [.fernweh, .sommertag]
+        case .festive: [.goldenestunde, .sommertag]
+        case .nostalgic: [.erinnerung, .fernweh]
+        }
     }
 }
 
@@ -95,6 +94,14 @@ enum Track: String, Codable, CaseIterable, Identifiable {
 
     func setPaused(_ p: Bool) { paused = p; if p { player?.pause(); fading.forEach { $0.stop() } } else { player?.play() } }
 
+    /// Nimmt die Musik zurück, solange ein Video mit Ton läuft.
+    func duck(_ on: Bool) { player?.setVolume(Float(settings.volume) * (on ? 0.2 : 1), fadeDuration: 1) }
+
+    /// Blendet zum Ende des Abends langsam aus.
+    func fadeAway(_ seconds: Double) { player?.setVolume(0, fadeDuration: seconds) }
+
+    func skip() { if active { playNext() } }
+
     func apply(_ s: ShowSettings) {
         let old = settings
         settings = s
@@ -103,8 +110,8 @@ enum Track: String, Codable, CaseIterable, Identifiable {
         if old.music != s.music || (s.music == .single && old.track != s.track) { configureSession(); playNext() }
     }
 
-    func follow(tone: Tone, date: Date?) {
-        wanted = Track.matching(tone, date: date)
+    func follow(_ mood: Mood) {
+        wanted = Track.matching(mood)
         guard active, !paused, settings.music == .auto else { return }
         // Stimmungswechsel frühestens nach anderthalb Minuten, damit die Musik nicht springt.
         let fits = title.map { t in wanted.contains { $0.title == t } } ?? false

@@ -43,7 +43,7 @@ struct PlayerView: View {
         })
         .statusBarHidden(!controls || isDimmed)
         .persistentSystemOverlays(controls ? .automatic : .hidden)
-        .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showSettings) { SettingsView(isSheet: true) }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true; scheduleHide() }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; dim(false) }
         .onChange(of: onTV) { controls = true; if !onTV { dim(false) }; scheduleHide() }
@@ -59,7 +59,7 @@ struct PlayerView: View {
                 let tv = model.tv ?? CGSize(width: 16, height: 9)
                 let w = min(geo.size.width - 40, (geo.size.height * 0.5) * tv.width / tv.height)
                 VStack(spacing: 18) {
-                    StageView(show: show)
+                    StageView(show: show, isPreview: true)
                         .frame(width: w, height: w * tv.height / tv.width)
                         .clipShape(.rect(cornerRadius: 24, style: .continuous))
                         .shadow(color: .black.opacity(0.5), radius: 30, y: 14)
@@ -101,12 +101,41 @@ struct PlayerView: View {
                     round("backward.fill", "Vorherige Collage") { show.previous() }
                     round(show.isPaused ? "play.fill" : "pause.fill", show.isPaused ? "Weiter" : "Pause", big: true) { show.togglePause() }
                     round("forward.fill", "Nächste Collage") { show.next() }
-                    round("square.and.arrow.down", "Collage sichern") { Task { await save() } }
+                    more
                 }
             }
         }
         .buttonStyle(.glass)
         .padding(.horizontal, 20).padding(.vertical, 12)
+    }
+
+    private var more: some View {
+        Menu {
+            Button("Collage sichern", systemImage: "square.and.arrow.down") { Task { await save() } }
+            Button("Zu den Favoriten", systemImage: "heart") { Task { await favorite() } }
+            Button("Nicht mehr zeigen", systemImage: "eye.slash") { show.hideCurrent(); flash("Diese Bilder kommen nicht wieder") }
+            Divider()
+            Button("Nächster Moment", systemImage: "forward.end") { show.skipMoment() }
+            Button("Anderes Musikstück", systemImage: "music.note") { show.music.skip() }
+            Menu("Ausschalttimer", systemImage: "moon.zzz") {
+                ForEach([15, 30, 60, 90, 120], id: \.self) { m in Button("\(m) Minuten") { show.setTimer(minutes: m); flash("Endet in \(m) Minuten") } }
+                if show.endsAt != nil { Button("Timer aus", role: .destructive) { show.setTimer(minutes: nil) } }
+            }
+        } label: { Image(systemName: "ellipsis").font(.body).frame(width: 28, height: 32) }
+        .buttonBorderShape(.circle).accessibilityLabel("Mehr")
+    }
+
+    private func flash(_ text: String) {
+        withAnimation { toast = text }
+        Task { try? await Task.sleep(for: .seconds(2)); withAnimation { if toast == text { toast = nil } } }
+    }
+
+    private func favorite() async {
+        guard let slide = show.current else { return }
+        let assets = slide.items.isEmpty ? await PhotoLibrary.assets(ids: slide.assetIDs) : slide.items.map(\.asset)
+        guard !assets.isEmpty else { return }
+        let ok = (try? await PHPhotoLibrary.shared().performChanges { for a in assets { PHAssetChangeRequest(for: a).isFavorite = true } }) != nil
+        flash(ok ? "Als Favorit gemerkt" : "Das hat nicht geklappt")
     }
 
     private func round(_ symbol: String, _ label: String, big: Bool = false, action: @escaping () -> Void) -> some View {
@@ -143,14 +172,11 @@ struct PlayerView: View {
     private func close() { show.stop(); show.dismissProblem() }
 
     private func save() async {
-        guard let slide = show.current else { return }
-        let size = CGSize(width: 1920, height: 1080)
-        let renderer = ImageRenderer(content: SlideView(slide: slide, size: size, isStill: true))
+        guard let slide = show.current, slide.style != nil else { flash("Hier gibt es keine Collage zum Sichern"); return }
+        let renderer = ImageRenderer(content: SlideView(slide: slide, size: CGSize(width: 1920, height: 1080), settings: show.settings, isStill: true).environment(\.locale, Locale(identifier: "de_DE")))
         renderer.scale = 2
         guard let image = renderer.uiImage else { return }
         let ok = (try? await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.creationRequestForAsset(from: image) }) != nil
-        withAnimation { toast = ok ? "In Fotos gesichert" : "Sichern nicht möglich" }
-        try? await Task.sleep(for: .seconds(2))
-        withAnimation { toast = nil }
+        flash(ok ? "In Fotos gesichert" : "Sichern nicht möglich")
     }
 }

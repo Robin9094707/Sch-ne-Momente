@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import ImageIO
 import Photos
@@ -5,9 +6,10 @@ import UIKit
 import Vision
 
 enum PhotoLibrary {
-    static func options() -> PHFetchOptions {
+    static func options(videos: Bool = false) -> PHFetchOptions {
         let o = PHFetchOptions()
-        o.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        o.predicate = videos ? NSPredicate(format: "mediaType == %d OR mediaType == %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
+            : NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         return o
     }
@@ -17,19 +19,14 @@ enum PhotoLibrary {
         return result.objects(at: IndexSet(integersIn: 0..<result.count)).filter { !$0.mediaSubtypes.contains(.photoScreenshot) }
     }
 
-    @concurrent static func all() async -> [PHAsset] { array(PHAsset.fetchAssets(with: options())) }
+    /// Fotos und Videos, älteste zuerst.
+    @concurrent static func everything() async -> [PHAsset] { array(PHAsset.fetchAssets(with: options(videos: true))) }
 
-    @concurrent static func favorites() async -> [PHAsset] {
-        array(PHAsset.fetchAssets(with: options())).filter(\.isFavorite)
-    }
-
-    @concurrent static func assets(ids: [String]) async -> [PHAsset] {
-        array(PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)).filter { $0.mediaType == .image }
-    }
+    @concurrent static func assets(ids: [String]) async -> [PHAsset] { array(PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)) }
 
     @concurrent static func album(_ id: String) async -> [PHAsset] {
         guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject else { return [] }
-        return array(PHAsset.fetchAssets(in: album, options: options()))
+        return array(PHAsset.fetchAssets(in: album, options: options(videos: true)))
     }
 
     struct Album: Identifiable, Hashable { let id: String; let title: String; let count: Int }
@@ -75,11 +72,11 @@ final class ImageLoader: @unchecked Sendable {
         }
     }
 
-    func load(_ asset: PHAsset, maxPixel: CGFloat, timeout: Double = 12) async -> Result? {
+    func load(_ asset: PHAsset, maxPixel: CGFloat, timeout: Double = 12, network: Bool = true) async -> Result? {
         let o = PHImageRequestOptions()
         o.deliveryMode = .opportunistic
         o.resizeMode = .fast
-        o.isNetworkAccessAllowed = true
+        o.isNetworkAccessAllowed = network
         let result: Result? = await withCheckedContinuation { c in
             let box = Box(c)
             let id = manager.requestImage(for: asset, targetSize: CGSize(width: maxPixel, height: maxPixel), contentMode: .aspectFit, options: o) { image, info in
@@ -95,17 +92,27 @@ final class ImageLoader: @unchecked Sendable {
         return Result(image: await result.image.byPreparingForDisplay() ?? result.image, isFull: result.isFull)
     }
 
+    /// Lädt ein Video. Aus iCloud kommt dafür eine kleinere Fassung statt des Originals.
+    func video(_ asset: PHAsset, timeout: Double) async -> AVAsset? {
+        let o = PHVideoRequestOptions()
+        o.isNetworkAccessAllowed = true
+        o.deliveryMode = .mediumQualityFormat
+        return await withCheckedContinuation { c in
+            let once = Once(c)
+            let id = manager.requestAVAsset(forVideo: asset, options: o) { video, _, _ in once.resume(video) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [manager] in if once.isOpen { manager.cancelImageRequest(id); once.resume(nil) } }
+        }
+    }
+
     /// Kameradaten – nur wenn das Original bereits auf dem Gerät liegt.
     func camera(of asset: PHAsset) async -> String? {
         let o = PHImageRequestOptions()
         o.isNetworkAccessAllowed = false
         o.deliveryMode = .highQualityFormat
         let data: Data? = await withCheckedContinuation { c in
-            let once = NSLock(); nonisolated(unsafe) var done = false
-            manager.requestImageDataAndOrientation(for: asset, options: o) { data, _, _, _ in
-                once.lock(); defer { once.unlock() }
-                if !done { done = true; c.resume(returning: data) }
-            }
+            let once = Once(c)
+            manager.requestImageDataAndOrientation(for: asset, options: o) { data, _, _, _ in once.resume(data) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { once.resume(nil) }
         }
         guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
               let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
@@ -118,28 +125,27 @@ final class ImageLoader: @unchecked Sendable {
     }
 }
 
-struct PhotoAnalysis: Sendable {
-    var focus: CGRect?
-    var score: Float = 0
-    var isUtility = false
-    var tone = Tone()
+/// Setzt eine Continuation genau einmal fort.
+final class Once<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+    init(_ c: CheckedContinuation<T, Never>) { continuation = c }
+    var isOpen: Bool { lock.withLock { continuation != nil } }
+    func resume(_ value: T) { lock.withLock { defer { continuation = nil }; return continuation }?.resume(returning: value) }
 }
 
 /// Vision-Aufrufe blockieren ihren Thread. Mehrere davon gleichzeitig legen den Thread-Pool von
-/// Swift Concurrency lahm – deshalb laufen sie nacheinander auf einer eigenen Warteschlange.
+/// Swift Concurrency lahm – deshalb laufen sie nacheinander auf eigenen Warteschlangen.
 /// Dauert etwas zu lange, geht es mit dem Ersatzwert weiter: Die Show darf nie stehen bleiben.
-enum VisionQueue {
-    private static let queue = DispatchQueue(label: "vision", qos: .userInitiated)
+struct VisionQueue: Sendable {
+    /// Für die laufende Show, mit Vorrang.
+    static let show = VisionQueue("vision.show", .userInitiated)
+    /// Für die Indexierung nebenher.
+    static let index = VisionQueue("vision.index", .utility)
+    private let queue: DispatchQueue
+    private init(_ name: String, _ qos: DispatchQoS) { queue = DispatchQueue(label: name, qos: qos) }
 
-    private final class Once<T>: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<T, Never>?
-        init(_ c: CheckedContinuation<T, Never>) { continuation = c }
-        var isOpen: Bool { lock.withLock { continuation != nil } }
-        func resume(_ value: T) { lock.withLock { defer { continuation = nil }; return continuation }?.resume(returning: value) }
-    }
-
-    static func run<T>(timeout: Double, fallback: T, _ work: @escaping () -> T) async -> T {
+    func run<T>(timeout: Double, fallback: T, _ work: @escaping () -> T) async -> T {
         await withCheckedContinuation { c in
             let once = Once(c)
             queue.async { if once.isOpen { once.resume(autoreleasepool(invoking: work)) } }
@@ -149,17 +155,19 @@ enum VisionQueue {
 }
 
 enum PhotoAnalyzer {
-    /// Gesichter bzw. Hauptmotiv, Bildqualität und Farbstimmung – alles auf dem Gerät.
-    static func analyze(_ image: UIImage) async -> PhotoAnalysis {
-        await VisionQueue.run(timeout: 4, fallback: PhotoAnalysis()) { analyzeNow(image) }
+    /// Gesichter bzw. Hauptmotiv, Bildqualität, Inhalt und Farbstimmung – alles auf dem Gerät.
+    /// `nil`, wenn die Analyse nicht rechtzeitig fertig wurde.
+    static func analyze(_ image: UIImage, id: String, on queue: VisionQueue, timeout: Double = 4) async -> Insight? {
+        await queue.run(timeout: timeout, fallback: nil) { analyzeNow(image, id: id) }
     }
 
-    private static func analyzeNow(_ image: UIImage) -> PhotoAnalysis {
-        var out = PhotoAnalysis()
-        guard let cg = image.cgImage else { return out }
+    private static func analyzeNow(_ image: UIImage, id: String) -> Insight? {
+        guard let cg = image.cgImage else { return nil }
+        var out = Insight(id: id)
         out.tone = tone(cg)
         let handler = VNImageRequestHandler(cgImage: cg, orientation: CGImagePropertyOrientation(image.imageOrientation))
         let faces = faceBoxes(handler)
+        out.faces = faces.count
         if let first = faces.first {
             // Kleine Gesichter im Hintergrund ignorieren, Haar und Kinn mitnehmen.
             let limit = first.width * first.height * 0.15
@@ -172,8 +180,43 @@ enum PhotoAnalyzer {
         }
         let aesthetics = VNCalculateImageAestheticsScoresRequest()
         try? handler.perform([aesthetics])
-        if let r = aesthetics.results?.first { out.score = r.overallScore; out.isUtility = r.isUtility }
+        if let r = aesthetics.results?.first { out.score = r.overallScore; out.isDocument = r.isUtility }
+        let labels = VNClassifyImageRequest()
+        try? handler.perform([labels])
+        out.tags = (labels.results ?? []).filter { $0.confidence > 0.4 }.prefix(10).map(\.identifier)
         return out
+    }
+
+    /// Stellt Menschen oder das Hauptmotiv frei – Grundlage für den Tiefeneffekt.
+    static func cutout(_ image: UIImage) async -> UIImage? {
+        await VisionQueue.show.run(timeout: 5, fallback: nil) {
+            guard let cg = image.cgImage else { return nil }
+            let handler = VNImageRequestHandler(cgImage: cg, orientation: CGImagePropertyOrientation(image.imageOrientation))
+            let request = VNGenerateForegroundInstanceMaskRequest()
+            try? handler.perform([request])
+            guard let mask = request.results?.first, !mask.allInstances.isEmpty,
+                  let buffer = try? mask.generateMaskedImage(ofInstances: mask.allInstances, from: handler, croppedToInstancesExtent: false) else { return nil }
+            let ci = CIImage(cvPixelBuffer: buffer)
+            return context.createCGImage(ci, from: ci.extent).map { UIImage(cgImage: $0) }
+        }
+    }
+
+    /// Kleine Fotoeffekte, lokal berechnet.
+    static func apply(_ effect: PhotoEffect, to image: UIImage) async -> UIImage {
+        await VisionQueue.show.run(timeout: 4, fallback: image) {
+            guard let cg = image.cgImage else { return image }
+            let input = CIImage(cgImage: cg).oriented(CGImagePropertyOrientation(image.imageOrientation))
+            let edge = max(input.extent.width, input.extent.height)
+            let result: CIImage = switch effect {
+            case .warm: input.applyingFilter("CITemperatureAndTint", parameters: ["inputNeutral": CIVector(x: 6500, y: 0), "inputTargetNeutral": CIVector(x: 5300, y: 8)]).applyingFilter("CIVibrance", parameters: ["inputAmount": 0.25])
+            case .film: input.applyingFilter("CIPhotoEffectTransfer").applyingFilter("CIVignette", parameters: ["inputIntensity": 0.7, "inputRadius": 1.6])
+            case .noir: input.applyingFilter("CIPhotoEffectNoir")
+            case .matte: input.applyingFilter("CIPhotoEffectFade")
+            case .glow: input.clampedToExtent().applyingFilter("CIBloom", parameters: ["inputRadius": edge / 110, "inputIntensity": 0.55])
+            case .vivid: input.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.6]).applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.05])
+            }
+            return context.createCGImage(result, from: input.extent).map { UIImage(cgImage: $0) } ?? image
+        }
     }
 
     /// Größtes Gesicht zuerst, Ursprung oben links.
@@ -205,7 +248,7 @@ enum PhotoAnalyzer {
 
     /// Rundes Porträt für die Personenauswahl. `hint` darf unten- oder obenliegenden Ursprung haben.
     static func portrait(_ image: UIImage, hint: CGRect) async -> UIImage? {
-        await VisionQueue.run(timeout: 20, fallback: nil) { portraitNow(image, hint: hint) }
+        await VisionQueue.show.run(timeout: 20, fallback: nil) { portraitNow(image, hint: hint) }
     }
 
     private static func portraitNow(_ image: UIImage, hint: CGRect) -> UIImage? {

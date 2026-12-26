@@ -28,7 +28,7 @@ enum Moments {
         for a in sorted {
             if let last = current.last, splits(last, a) || current.count >= 40 { out.append(current); current = [] }
             // Serienaufnahmen: höchstens ein Bild alle zwei Sekunden.
-            if let last = current.last, let x = last.creationDate, let y = a.creationDate, y.timeIntervalSince(x) < 2 {
+            if let last = current.last, let x = last.creationDate, let y = a.creationDate, y.timeIntervalSince(x) < 2, last.mediaType == .image, a.mediaType == .image {
                 if a.isFavorite && !last.isFavorite { current[current.count - 1] = a }
                 continue
             }

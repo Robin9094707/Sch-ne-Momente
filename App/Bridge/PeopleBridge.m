@@ -83,4 +83,14 @@ static PHFetchOptions *options(BOOL people) {
         return out;
     } @catch (NSException *e) { return @[]; }
 }
+
++ (NSArray<NSString *> *)personIdentifiersInAsset:(PHAsset *)asset {
+    @try {
+        id persons = call2(NSClassFromString(@"PHPerson"), @"fetchPersonsInAsset:options:", asset, options(NO));
+        if (![persons isKindOfClass:PHFetchResult.class]) return @[];
+        NSMutableArray *out = [NSMutableArray array];
+        for (id p in (PHFetchResult *)persons) { NSString *i = value(p, @"localIdentifier"); if (i) [out addObject:i]; }
+        return out;
+    } @catch (NSException *e) { return @[]; }
+}
 @end

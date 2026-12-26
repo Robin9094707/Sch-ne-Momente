@@ -1,8 +1,10 @@
+import AVFoundation
 import CoreLocation
 import Photos
 import SwiftUI
 
 @main struct SchoeneMomenteApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel.shared
     @Environment(\.scenePhase) private var phase
 
@@ -17,7 +19,8 @@ import SwiftUI
         }
         .onChange(of: phase) { _, new in
             // GPU-Arbeit im Hintergrund ist auf iOS nicht erlaubt.
-            if new == .background { model.show.captions.cancel(); Task { await model.show.captions.gemma.unload() } }
+            if new == .background { model.enteredBackground() }
+            if new == .active { model.becameActive() }
         }
     }
 }
@@ -32,7 +35,10 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            HomeView()
+            switch model.access {
+            case .authorized, .limited: MainView()
+            default: WelcomeView()
+            }
             if model.show.isActive || model.show.problem != nil {
                 PlayerView().transition(.opacity.combined(with: .scale(scale: 1.04))).zIndex(1)
             }
@@ -41,8 +47,9 @@ struct RootView: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             model.deviceCanvas = CGSize(width: size.width * 3, height: size.height * 3)
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in model.show.trimMemory() }
         .task {
-            model.begin()
+            await model.begin()
             #if DEBUG
             await DebugLaunch.run(model)
             #endif
@@ -56,15 +63,46 @@ enum DebugLaunch {
     @MainActor static func run(_ model: AppModel) async {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-seed") { await seed() }
-        if args.contains("-render") { await model.show.renderSamples(await PhotoLibrary.all(), to: .documentsDirectory); return }
+        if args.contains("-render") { await model.show.renderSamples(await PhotoLibrary.everything().filter { $0.mediaType == .image }, to: .documentsDirectory); return }
+        if let i = args.firstIndex(of: "-tab"), args.count > i + 1 { model.tab = ["people": .people, "discover": .discover, "settings": .settings][args[i + 1]] ?? .today }
+        if args.contains("-warten") {
+            for _ in 0..<240 where model.index.state != .done { if case .failed = model.index.state { break }; try? await Task.sleep(for: .seconds(0.5)) }
+            let i = model.index, tags = Set(i.insights.values.flatMap(\.tags)).sorted()
+            try? "Index \(i.state) \(i.done)/\(i.total), \(i.insights.count) Fotos, Videos \(i.clips.mapValues { $0.map { "\($0.start)+\($0.length)" } }.values), Merkmale \(tags)".write(to: .documentsDirectory.appending(path: "index"), atomically: true, encoding: .utf8)
+        }
         guard let i = args.firstIndex(of: "-autostart"), args.count > i + 2 else { return }
         var s = ShowSettings()
         s.styles = [CollageStyle(rawValue: args[i + 1]) ?? .mosaic]
         s.photosPerCollage = Int(args[i + 2]) ?? 0
-        s.duration = 6
+        s.duration = 6; s.videos = .off; s.mapFlights = .off
         model.show.settings = s
-        model.source = .all
-        await model.play()
+        if ["place", "clip"].contains(args[i + 1]) { await model.show.present(args[i + 1]); return }
+        await model.play(.all, title: "Alle Momente")
+    }
+
+    /// Kurzer Film mit wandernden Farben, um die Suche nach Video-Highlights zu prüfen.
+    private static func film() async throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "test.mov"), size = CGSize(width: 640, height: 360)
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 640, AVVideoHeightKey: 360])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 640, kCVPixelBufferHeightKey as String: 360])
+        writer.add(input); writer.startWriting(); writer.startSession(atSourceTime: .zero)
+        for f in 0..<240 {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            var made: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &made)
+            guard let b = made else { continue }
+            CVPixelBufferLockBaseAddress(b, [])
+            if let c = CGContext(data: CVPixelBufferGetBaseAddress(b), width: 640, height: 360, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(b), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+                c.setFillColor(UIColor(hue: CGFloat(f) / 400, saturation: 0.6, brightness: 0.7, alpha: 1).cgColor); c.fill(CGRect(origin: .zero, size: size))
+                c.setFillColor(UIColor.white.cgColor); c.fillEllipse(in: CGRect(x: CGFloat(f) * 2, y: 130 + sin(CGFloat(f) / 12) * 80, width: 90, height: 90))
+            }
+            CVPixelBufferUnlockBaseAddress(b, [])
+            adaptor.append(b, withPresentationTime: CMTime(value: CMTimeValue(f), timescale: 30))
+        }
+        input.markAsFinished(); await writer.finishWriting()
+        return url
     }
 
     /// Legt gezeichnete Testfotos mit verschiedenen Formaten, Tagen und Orten an.
@@ -93,8 +131,11 @@ enum DebugLaunch {
                 r.location = [CLLocation(latitude: 48.137, longitude: 11.575), CLLocation(latitude: 41.387, longitude: 2.17), CLLocation(latitude: 53.55, longitude: 9.99)][i / 7]
             }
         }
+        if let url = try? await film() {
+            try? await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)?.creationDate = Date(timeIntervalSince1970: 1_600_000_000) }
+        }
         let raw = PHAsset.fetchAssets(with: nil).count
-        try? "Mediathek \(raw), in der App \(await PhotoLibrary.all().count)".write(to: .documentsDirectory.appending(path: "mediathek"), atomically: true, encoding: .utf8)
+        try? "Mediathek \(raw), in der App \(await PhotoLibrary.everything().count)".write(to: .documentsDirectory.appending(path: "mediathek"), atomically: true, encoding: .utf8)
     }
 }
 #endif

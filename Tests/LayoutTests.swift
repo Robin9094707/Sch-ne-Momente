@@ -28,11 +28,6 @@ final class LayoutTests: XCTestCase {
         } } }
     }
 
-    func testCaptionParsing() {
-        XCTAssertEqual(CaptionService.parse("**TITEL:** \"Am Meer\"\nSATZ: Wind im Haar."), Caption(title: "Am Meer", text: "Wind im Haar."))
-        XCTAssertNil(CaptionService.parse("irgendwas"))
-    }
-
     func testMusicIsBundled() { for t in Track.allCases { XCTAssertNotNil(t.url, t.rawValue) } }
 
     func testPeopleBridgeNeverCrashes() {
