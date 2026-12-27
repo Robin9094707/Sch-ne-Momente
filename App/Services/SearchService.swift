@@ -1,10 +1,16 @@
 import FoundationModels
+import NaturalLanguage
 import Photos
 import SwiftUI
 
 @Generable struct GeneratedVerdict {
     @Guide(description: "true nur, wenn die Beschreibung auf diesem Bild eindeutig zu sehen ist")
     var passt: Bool
+}
+
+@Generable struct GeneratedScene {
+    @Guide(description: "Was auf dem Foto zu sehen sein soll, in zwei bis sechs Wörtern aus der Beschreibung")
+    var motiv: String
 }
 
 @Generable struct GeneratedLabels {
@@ -25,6 +31,9 @@ import SwiftUI
     /// Schon genau geprüfte Bilder je Beschreibung.
     private var verdicts: [String: Bool] = UserDefaults.standard.dictionary(forKey: "geprueft") as? [String: Bool] ?? [:]
 
+    /// Diese Platzhalter will gerade niemand ausfüllen.
+    var skipped: Set<String> = []
+
     func wish(_ id: String) -> Wish? { wishes.first { $0.id == id } }
     func keep(_ w: Wish) {
         if let i = wishes.firstIndex(where: { $0.id == w.id }) { wishes[i] = w } else { wishes.insert(w, at: 0) }
@@ -44,7 +53,13 @@ import SwiftUI
         // Nur eine bewusste Suche zeigt ihren Fortschritt, nicht das stille Auffrischen der Sammlungen.
         if checks { stage = .reading; stageFraction = nil }
         defer { if checks { stage = nil } }
-        var filter = SearchParser.parse(text, people: people.persons.compactMap { p in p.name.map { (p.id, $0) } }, places: places, me: people.me.flatMap { id in people.person(id).map { (id, $0.name ?? "Ich") } })
+        var filter = SearchParser.parse(text, people: people.persons.compactMap { p in p.name.map { (p.id, $0) } }, places: places, me: people.me.flatMap { id in people.person(id).map { (id, $0.name ?? "Ich") } },
+                                        relations: people.relations, names: Self.names(in: text).filter { !skipped.contains("name:" + SearchParser.plain($0)) })
+        // Offene Platzhalter: erst wissen, wer gemeint ist, dann suchen.
+        filter.slots.removeAll { skipped.contains($0.key) }
+        if !filter.slots.isEmpty { return Result(filter: filter) }
+        // Lange Sätze verdichtet Apple Intelligence auf das, was man sehen kann.
+        if checks, filter.scene.split(separator: " ").count > 6, let short = await condense(filter.scene) { filter.scene = short }
         // Mit dem Bild-Text-Modell zählt die ganze Beschreibung, nicht nur bekannte Wörter.
         var fits: Set<String>?, open: [String] = []
         if !filter.scene.isEmpty, let q = await MeaningModel.shared.query(filter.scene) {
@@ -66,6 +81,8 @@ import SwiftUI
             filter.unknown = []; filter.labels = []
             filter.terms.removeAll { $0.symbol == "sparkle.magnifyingglass" }; filter.terms.append(.init(title: filter.scene, symbol: "sparkle.magnifyingglass"))
         }
+        var unwanted: Set<String> = []
+        for word in filter.withoutScenes { if let q = await MeaningModel.shared.query(word) { unwanted.formUnion(await Task.detached { Meaning.sort(VectorStore.shared.scores(q)).sure }.value) } }
         // Ohne das Modell: Unbekannte Wörter ordnet Apple Intelligence den Motiven zu, die es in dieser Mediathek wirklich gibt.
         if !filter.unknown.isEmpty {
             let tags = Set(insights.values.flatMap(\.tags))
@@ -79,8 +96,12 @@ import SwiftUI
             let s = await people.assets(of: filter.people, together: true)
             allowed = Set(s.assets.map(\.localIdentifier)); parts = s.clips
         }
-        var banned: Set<String> = []
-        if !filter.without.isEmpty { banned = Set(await people.assets(of: filter.without, together: false).assets.map(\.localIdentifier)) }
+        for group in filter.anyOf {
+            let ids = Set(await people.assets(of: group, together: false).assets.map(\.localIdentifier))
+            allowed = allowed.map { $0.intersection(ids) } ?? ids
+        }
+        var banned = unwanted
+        if !filter.without.isEmpty { banned.formUnion(await people.assets(of: filter.without, together: false).assets.map(\.localIdentifier)) }
         let f = filter, out = banned, scene = fits, unsure = Set(open)
         var assets = await Task.detached { () -> [PHAsset] in
             await PhotoLibrary.everything().filter { a in
@@ -103,6 +124,32 @@ import SwiftUI
             if checks, !exact, assets.isEmpty, !doubtful.isEmpty { assets = doubtful.prefix(24).reversed(); unclear = true }
         }
         return Result(isExact: exact, isUnsure: unclear, filter: filter, assets: assets, clips: parts)
+    }
+
+    /// Vornamen im Satz, auch wenn noch kein Gesicht so heißt.
+    static func names(in text: String) -> [String] {
+        let tagger = NLTagger(tagSchemes: [.nameType])
+        tagger.string = text; tagger.setLanguage(.german, range: text.startIndex..<text.endIndex)
+        var out: [String] = []
+        tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .nameType, options: [.omitPunctuation, .omitWhitespace, .joinNames]) { tag, r in
+            // Nur dort, wo auch wirklich jemand genannt wird: am Anfang oder nach „mit“, „und“, „von“ …
+            let before = SearchParser.plain(String(text[..<r.lowerBound])).split { !$0.isLetter }.last.map(String.init)
+            if tag == .personalName, text[r].first?.isUppercase == true, before == nil || ["mit", "und", "von", "ohne", "oder", "freund", "freundin", "bruder", "schwester", "tante", "onkel"].contains(before) { out.append(String(text[r])) }
+            return true
+        }
+        return out
+    }
+
+    private func condense(_ scene: String) async -> String? {
+        let model = SystemLanguageModel.default
+        guard model.isAvailable, model.supportsLocale(Locale(identifier: "de_DE")) else { return nil }
+        let job = Task { try await LanguageModelSession(model: model, instructions: "Du kürzt die Beschreibung eines gesuchten Fotos auf das sichtbare Motiv. Verwende nur Wörter aus der Beschreibung. Lass Gefühle und Füllwörter weg.").respond(generating: GeneratedScene.self, options: GenerationOptions(temperature: 0, maximumResponseTokens: 40)) { "Beschreibung: \(scene)" }.content.motiv }
+        let timer = Task { try await Task.sleep(for: .seconds(6)); job.cancel() }
+        defer { timer.cancel() }
+        guard let short = try? await job.value else { return nil }
+        // Nichts dazuerfunden? Jedes längere Wort muss schon in der Beschreibung stehen.
+        let known = SearchParser.plain(scene), words = SearchParser.plain(short).split(separator: " ")
+        return !words.isEmpty && words.allSatisfy { $0.count < 4 || known.contains($0.prefix(4)) } ? short.trimmingCharacters(in: CharacterSet(charactersIn: " .\"")) : nil
     }
 
     /// Apple Intelligence schaut sich die Zweifelsfälle einzeln an.

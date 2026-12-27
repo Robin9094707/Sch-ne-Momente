@@ -3,6 +3,7 @@ import Foundation
 /// Übergänge zwischen zwei Folien. Die neue Folie legt sich immer über die alte – so entsteht nie eine schwarze Lücke.
 enum SlideTransition: String, Codable, Titled {
     case fade, zoom, slide, iris, blur, flip, wipe, light, blinds, drop, heart, tiles, curtain, clock, diagonal, bubbles, swing, rise, star, stripes, prism
+    case honeycomb, brush, ink, shutter, flash, snowfall, burst, spiral, wave, focus, clouds
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -27,12 +28,24 @@ enum SlideTransition: String, Codable, Titled {
         case .star: "Sternblende"
         case .stripes: "Lichtstreifen"
         case .prism: "Farbenspiel"
+        case .honeycomb: "Bienenwaben"
+        case .brush: "Pinselstriche"
+        case .ink: "Tintenkleckse"
+        case .shutter: "Kamerablende"
+        case .flash: "Blitzlicht"
+        case .snowfall: "Flockenwirbel"
+        case .burst: "Strahlenkranz"
+        case .spiral: "Spirale"
+        case .wave: "Welle"
+        case .focus: "Scharfstellen"
+        case .clouds: "Wolken"
         }
     }
     var duration: Double {
         switch self {
         case .fade, .blur: 1.8
-        case .iris, .wipe, .light, .heart, .tiles, .curtain, .clock, .diagonal, .bubbles, .star, .stripes, .prism: 1.5
+        case .iris, .wipe, .light, .heart, .tiles, .curtain, .clock, .diagonal, .bubbles, .star, .stripes, .prism, .shutter, .burst, .flash: 1.5
+        case .honeycomb, .brush, .ink, .snowfall, .spiral, .wave, .focus, .clouds: 1.9
         case .zoom, .flip, .blinds, .swing, .rise: 1.3
         case .slide, .drop: 1.1
         }
@@ -40,18 +53,18 @@ enum SlideTransition: String, Codable, Titled {
 
     static func matching(_ mood: Mood) -> [SlideTransition] {
         switch mood {
-        case .calm: [.fade, .blur, .wipe, .diagonal, .rise]
-        case .joyful: [.slide, .drop, .blinds, .zoom, .tiles, .bubbles, .swing]
-        case .romantic: [.blur, .light, .fade, .heart, .stripes]
-        case .adventure: [.zoom, .slide, .wipe, .flip, .diagonal, .clock, .rise]
-        case .festive: [.light, .iris, .curtain, .tiles, .star, .prism, .bubbles]
-        case .nostalgic: [.fade, .iris, .flip, .curtain, .clock, .stripes]
+        case .calm: [.fade, .blur, .wipe, .diagonal, .rise, .clouds, .wave, .focus]
+        case .joyful: [.slide, .drop, .blinds, .zoom, .tiles, .bubbles, .swing, .honeycomb, .brush, .spiral, .burst]
+        case .romantic: [.blur, .light, .fade, .heart, .stripes, .clouds, .focus]
+        case .adventure: [.zoom, .slide, .wipe, .flip, .diagonal, .clock, .rise, .shutter, .wave, .ink]
+        case .festive: [.light, .iris, .curtain, .tiles, .star, .prism, .bubbles, .burst, .flash, .snowfall]
+        case .nostalgic: [.fade, .iris, .flip, .curtain, .clock, .stripes, .ink, .shutter]
         }
     }
 }
 
 enum PhotoEffect: String, Codable, Titled {
-    case warm, film, noir, matte, glow, vivid, sepia, cinema, dream
+    case warm, film, noir, matte, glow, vivid, sepia, cinema, dream, sunset, pastel, silver, crisp, polaroid
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -64,38 +77,47 @@ enum PhotoEffect: String, Codable, Titled {
         case .sepia: "Alte Fotografie"
         case .cinema: "Kinofarben"
         case .dream: "Traumlicht"
+        case .sunset: "Abendrot"
+        case .pastel: "Pastell"
+        case .silver: "Silberdruck"
+        case .crisp: "Klar und scharf"
+        case .polaroid: "Sofortbild"
         }
     }
 
     static func matching(_ mood: Mood) -> [PhotoEffect] {
         switch mood {
-        case .calm: [.matte, .noir, .dream]
-        case .joyful: [.vivid, .warm]
-        case .romantic: [.glow, .warm, .dream]
-        case .adventure: [.vivid, .film, .cinema]
+        case .calm: [.matte, .noir, .dream, .pastel, .silver]
+        case .joyful: [.vivid, .warm, .crisp, .pastel]
+        case .romantic: [.glow, .warm, .dream, .sunset]
+        case .adventure: [.vivid, .film, .cinema, .crisp]
         case .festive: [.glow, .warm]
-        case .nostalgic: [.film, .noir, .matte, .sepia]
+        case .nostalgic: [.film, .noir, .matte, .sepia, .silver, .polaroid]
         }
     }
 }
 
 /// Bewegte Stimmung über dem Bild.
 enum Atmosphere: String, Codable, Titled {
-    case lights, dust, leak, grain, snow, petals, fireflies, confetti
+    case lights, dust, leak, grain, snow, petals, fireflies, confetti, rain, stars, bubbles, leaves, hearts, aurora, sparks
     var id: String { rawValue }
-    var title: String { switch self { case .lights: "Lichter"; case .dust: "Goldstaub"; case .leak: "Lichteinfall"; case .grain: "Filmkorn"; case .snow: "Schnee"; case .petals: "Blütenblätter"; case .fireflies: "Glühwürmchen"; case .confetti: "Konfetti" } }
+    var title: String { switch self { case .lights: "Lichter"; case .dust: "Goldstaub"; case .leak: "Lichteinfall"; case .grain: "Filmkorn"; case .snow: "Schnee"; case .petals: "Blütenblätter"; case .fireflies: "Glühwürmchen"; case .confetti: "Konfetti"; case .rain: "Sommerregen"; case .stars: "Sternschnuppen"; case .bubbles: "Seifenblasen"; case .leaves: "Herbstlaub"; case .hearts: "Herzen"; case .aurora: "Polarlicht"; case .sparks: "Kaminfunken" } }
 
-    static func matching(_ mood: Mood, tags: [String]) -> Atmosphere {
-        if !Topic.snow.labels.isDisjoint(with: tags) { return .snow }
-        if !Topic.flowers.labels.isDisjoint(with: tags) { return .petals }
-        if tags.contains("night_sky") || tags.contains("bonfire") { return .fireflies }
+    /// Diese Stimmungen legen sich deckend über das Bild, die übrigen bestehen nur aus Licht.
+    var isSolid: Bool { [.petals, .confetti, .leaves, .hearts].contains(self) }
+
+    static func matching(_ mood: Mood, tags: [String]) -> [Atmosphere] {
+        if !Topic.snow.labels.isDisjoint(with: tags) { return [.snow] }
+        if !Topic.flowers.labels.isDisjoint(with: tags) { return [.petals] }
+        if tags.contains("bonfire") || tags.contains("fire") { return [.sparks, .fireflies] }
+        if tags.contains("night_sky") { return [.stars, .aurora, .fireflies] }
         switch mood {
-        case .calm: return .dust
-        case .joyful: return .leak
-        case .romantic: return Bool.random() ? .dust : .petals
-        case .adventure: return .leak
-        case .festive: return Bool.random() ? .lights : .confetti
-        case .nostalgic: return .grain
+        case .calm: return [.dust, .aurora]
+        case .joyful: return [.leak, .bubbles]
+        case .romantic: return [.dust, .petals, .hearts]
+        case .adventure: return [.leak, .leaves]
+        case .festive: return [.lights, .confetti, .sparks]
+        case .nostalgic: return [.grain, .dust, .leaves]
         }
     }
 }

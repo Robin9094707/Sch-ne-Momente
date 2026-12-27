@@ -12,7 +12,7 @@ stop() { xcrun simctl terminate $D $A; }
 run; sleep 6; shot 0-start; stop
 xcrun simctl privacy $D grant photos $A
 run -seed -render; F="$(xcrun simctl get_app_container $D $A data)/Documents"
-for i in $(seq 420); do [ -e "$F/fertig" ] && break; sleep 1; done
+for i in $(seq 600); do [ -e "$F/fertig" ] && break; sleep 1; done
 [ -e "$F/fertig" ] || { echo "error: Collagen wurden nicht fertig"; sample SchoeneMomente 2 -file build/shots/haenger.txt >/dev/null; BAD=1; }
 cat "$F/mediathek"; echo; cat "$F/fertig"; echo; cp "$F"/tv-*.png build/shots/; stop; say gerendert
 run -warten; for i in $(seq 240); do [ -e "$F/index" ] && break; sleep 1; done
@@ -24,6 +24,10 @@ for s in postcard:1 carousel:4 clip:1; do run -autostart ${s%:*} ${s#*:}; sleep 
 run -bedeutung; for i in $(seq 180); do [ -e "$F/bedeutung" ] && break; sleep 1; done; cat "$F/bedeutung"; echo; stop
 grep -q "Modell true" "$F/bedeutung" && ! grep -q "Modell fehlt" "$F/bedeutung" || { echo "error: Bedeutungssuche geht nicht"; BAD=1; }
 run -wunsch 'Schöne Momente mit bunten Hügeln'; sleep 12; shot 1-wunsch; stop
+run -wunsch 'Schöne Momente'; sleep 9; shot 1-rueckfrage; stop
+run -leute -wunsch 'Ich und meine Mama im Sommer, ganz ruhig'; sleep 11; shot 1-platzhalter; stop
+for p in fernseher aussehen; do run -tab settings -seite $p; sleep 9; shot 1-einstellung-$p; stop; done
+run -schmuck -tvlauf -autostart spotlight 3; sleep 10; for i in 1 2 3 4; do sleep 2; shot 7-schmuck-$i; done; stop
 run -betrachter; sleep 7; shot 8-tv-video; sleep 7; shot 8-tv-foto; stop
 run -gesichter -autostart mosaic 3; sleep 14; shot 6-gesichter; stop
 run -sammlung; sleep 8; shot 1-sammlung; stop; run -zahlen; sleep 8; shot 1-zahlen; stop

@@ -39,18 +39,18 @@ struct ShowcaseView: View {
                         HStack { if model.isPreparing { ProgressView().tint(.black) } else { Image(systemName: model.tv == nil ? "play.fill" : "play.tv.fill") }; Text(session?.seen.isEmpty == false ? "Weiterschauen" : "Abspielen") }
                             .font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 36)
                     }
-                    .buttonStyle(.glassProminent)
+                    .glassButton(prominent: true)
                     if session?.seen.isEmpty == false {
-                        Button { Task { await model.play(showcase.source, title: showcase.title, fresh: true) } } label: { Image(systemName: "arrow.counterclockwise").frame(width: 28, height: 36) }.buttonStyle(.glass).accessibilityLabel("Von vorne beginnen")
+                        Button { Task { await model.play(showcase.source, title: showcase.title, fresh: true) } } label: { Image(systemName: "arrow.counterclockwise").frame(width: 28, height: 36) }.glassButton().accessibilityLabel("Von vorne beginnen")
                     }
                     if (assets?.count ?? 0) > 60 {
                         Button {
                             let best = FilmMaker.pick(assets ?? [], insights: model.index.insights, count: 40)
                             Task { await model.play(.picked(best.map(\.localIdentifier)), title: "Das Beste: \(showcase.title)", fresh: true) }
-                        } label: { Image(systemName: "star.fill").frame(width: 28, height: 36) }.buttonStyle(.glass).accessibilityLabel("Nur die 40 besten Bilder abspielen")
+                        } label: { Image(systemName: "star.fill").frame(width: 28, height: 36) }.glassButton().accessibilityLabel("Nur die 40 besten Bilder abspielen")
                     }
-                    Button { showAway = true } label: { Image(systemName: "airplay.video").frame(width: 28, height: 36) }.buttonStyle(.glass).accessibilityLabel("Ohne App auf dem Fernseher weiterlaufen lassen")
-                    Button { showFilm = true } label: { Image(systemName: "film.stack").frame(width: 28, height: 36) }.buttonStyle(.glass).accessibilityLabel("Film erstellen")
+                    Button { showAway = true } label: { Image(systemName: "airplay.video").frame(width: 28, height: 36) }.glassButton().accessibilityLabel("Ohne App auf dem Fernseher weiterlaufen lassen")
+                    Button { showFilm = true } label: { Image(systemName: "film.stack").frame(width: 28, height: 36) }.glassButton().accessibilityLabel("Film erstellen")
                 }
                 .disabled(assets?.isEmpty != false || model.isPreparing).padding(.horizontal, 20)
                 if let session, !session.seen.isEmpty { ProgressView(value: session.fraction) { Text("\(session.seen.count.formatted()) von \(session.total.formatted()) gesehen").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal, 24) }
@@ -141,12 +141,12 @@ struct PhotoViewer: View {
             .scaleEffect(zoom).gesture(MagnifyGesture().onChanged { zoom = max(1, min(5, $0.magnification)) }.onEnded { _ in withAnimation(.smooth) { zoom = 1 } })
             VStack(spacing: 12) {
                 HStack {
-                    if model.tv != nil { Label("Auf dem Fernseher", systemImage: "tv.fill").font(.footnote.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 9).glassEffect() }
+                    if model.tv != nil { Label("Auf dem Fernseher", systemImage: "tv.fill").font(.footnote.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 9).pane() }
                     Spacer()
                     round("xmark", "Schließen") { dismiss() }
                 }
                 Spacer()
-                if let hint { Text(hint).font(.footnote).padding(.horizontal, 16).padding(.vertical, 9).glassEffect().transition(.opacity) }
+                if let hint { Text(hint).font(.footnote).padding(.horizontal, 16).padding(.vertical, 9).pane().transition(.opacity) }
                 if viewer.player != nil, viewer.length > 4 { scrubber }
                 GlassEffectContainer(spacing: 12) {
                     HStack(spacing: 12) {
@@ -163,7 +163,7 @@ struct PhotoViewer: View {
                         if let l = a.location, let name = Places.shared.known(l.coordinate) { Text(name).font(.headline) }
                         if let d = a.creationDate { Text(d.formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute().locale(Locale(identifier: "de_DE")))).font(.footnote).foregroundStyle(.secondary) }
                     }
-                    .padding(.horizontal, 20).padding(.vertical, 12).glassEffect()
+                    .padding(.horizontal, 20).padding(.vertical, 12).pane()
                 }
             }
             .padding(16)
@@ -177,12 +177,12 @@ struct PhotoViewer: View {
     private var scrubber: some View {
         TimelineView(.animation(minimumInterval: 0.2)) { _ in
             Slider(value: Binding(get: { seek ?? min(model.viewer.time, model.viewer.length) }, set: { seek = $0; model.viewer.time = $0 }), in: 0...max(0.1, model.viewer.length)) { Text("Stelle im Video") } onEditingChanged: { if !$0 { seek = nil } }
-                .padding(.horizontal, 18).padding(.vertical, 8).glassEffect()
+                .padding(.horizontal, 18).padding(.vertical, 8).pane()
         }
     }
 
     private func round(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).contentTransition(.symbolEffect(.replace)).frame(width: 28, height: 32) }.buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(label)
+        Button(action: action) { Image(systemName: symbol).contentTransition(.symbolEffect(.replace)).frame(width: 28, height: 32) }.glassButton().buttonBorderShape(.circle).accessibilityLabel(label)
     }
 
     /// Blättert ab hier durch Bilder, die diesem ähneln.
@@ -241,7 +241,7 @@ struct SearchView: View {
         }
         .searchable(text: $text, prompt: "Strand Sommer 2021")
         .onSubmit(of: .search) { model.search.remember(text) }
-        .task(id: "\(text)#\(model.veilRevision)") {
+        .task(id: "\(text)#\(model.veilRevision)#\(model.people.relations.count)#\(model.search.skipped.count)") {
             #if DEBUG
             if text.isEmpty, let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-suche") { text = ProcessInfo.processInfo.arguments[i + 1]; return }
             #endif
@@ -278,7 +278,7 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: 14) {
                 SectionTitle("Probier zum Beispiel")
                 Flow(spacing: 10) {
-                    ForEach(suggestions, id: \.self) { s in Button { text = s } label: { Text(s).font(.subheadline.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 10) }.buttonStyle(PressStyle()).glassEffect(.regular.interactive()) }
+                    ForEach(suggestions, id: \.self) { s in Button { text = s } label: { Text(s).font(.subheadline.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 10) }.buttonStyle(PressStyle()).pane(touch: true) }
                 }
                 .padding(.horizontal, 20)
             }
@@ -294,6 +294,10 @@ struct SearchView: View {
             }
             .padding(.horizontal, 20)
         }
+        if let slot = r.filter.slots.first { SlotQuestion(slot: slot) {}.id(slot.key) } else { hits(r) }
+    }
+
+    @ViewBuilder private func hits(_ r: SearchService.Result) -> some View {
         if !r.filter.unknown.isEmpty { Text("Nicht verstanden: " + r.filter.unknown.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20) }
         if r.assets.isEmpty {
             ContentUnavailableView("Nichts gefunden", systemImage: "magnifyingglass", description: Text(model.index.isWorking ? "Deine Fotos werden noch entdeckt. Versuche es später noch einmal." : "Versuche es mit weniger oder anderen Wörtern."))
@@ -304,7 +308,7 @@ struct SearchView: View {
                 Button { model.search.remember(text); let t = trimmed; if isSheet { dismiss() }; Task { await model.play(.search(t), title: t) } } label: {
                     Label("Als Show", systemImage: model.tv == nil ? "play.fill" : "play.tv.fill").font(.headline).foregroundStyle(.black).padding(.horizontal, 6)
                 }
-                .buttonStyle(.glassProminent).disabled(model.isPreparing)
+                .glassButton(prominent: true).disabled(model.isPreparing)
             }
             .padding(.horizontal, 20)
             PhotoGrid(assets: Array(r.assets.reversed())) { model.search.remember(text); opened = Opened(id: $0.localIdentifier) }
@@ -368,13 +372,13 @@ struct NumbersView: View {
             Text(value).font(.system(size: 32, weight: .semibold, design: .serif)).minimumScaleFactor(0.6).lineLimit(1)
             Text(title).font(.subheadline).foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(18).glassEffect(.regular, in: .rect(cornerRadius: 24)).accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(18).pane(in: .rect(cornerRadius: 24)).accessibilityElement(children: .combine)
     }
     private func card<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 14) { Text(title).font(.headline); content() }.padding(18).glassEffect(.regular, in: .rect(cornerRadius: 24))
+        VStack(alignment: .leading, spacing: 14) { Text(title).font(.headline); content() }.padding(18).pane(in: .rect(cornerRadius: 24))
     }
     private func line(_ text: String, _ symbol: String) -> some View {
-        Label(text, systemImage: symbol).frame(maxWidth: .infinity, alignment: .leading).padding(18).glassEffect(.regular, in: .rect(cornerRadius: 24))
+        Label(text, systemImage: symbol).frame(maxWidth: .infinity, alignment: .leading).padding(18).pane(in: .rect(cornerRadius: 24))
     }
 }
 
@@ -401,21 +405,21 @@ struct FilmView: View {
                     Button {
                         saved = false
                         film.start(title: title, subtitle: ShowEngine.describe(assets.compactMap(\.creationDate).sorted()), assets: assets, insights: model.index.insights, settings: model.show.settings, count: count, music: track)
-                    } label: { Text("Los geht’s").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 36) }.buttonStyle(.glassProminent)
+                    } label: { Text("Los geht’s").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 36) }.glassButton(prominent: true)
                 case .working(let p):
                     ProgressView(value: p) { Text(p < 0.4 ? "Bilder werden gestaltet …" : p < 0.9 ? "Film wird geschnitten …" : "Musik kommt dazu …") } currentValueLabel: { Text("\(Int(p * 100)) %").monospacedDigit() }.tint(Theme.gold)
                     Text("Bitte lass die App dabei geöffnet.").font(.footnote).foregroundStyle(.secondary)
-                    Button("Abbrechen", role: .cancel) { film.cancel() }.buttonStyle(.glass)
+                    Button("Abbrechen", role: .cancel) { film.cancel() }.glassButton()
                 case .done(let url):
                     Label("Dein Film ist fertig", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.gold).font(.headline)
                     HStack(spacing: 12) {
-                        ShareLink(item: url) { Label("Teilen", systemImage: "square.and.arrow.up").foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 34) }.buttonStyle(.glassProminent)
-                        Button { Task { saved = (try? await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url) }) != nil } } label: { Label(saved ? "Gesichert" : "In Fotos sichern", systemImage: saved ? "checkmark" : "square.and.arrow.down").frame(maxWidth: .infinity).frame(height: 34) }.buttonStyle(.glass).disabled(saved)
+                        ShareLink(item: url) { Label("Teilen", systemImage: "square.and.arrow.up").foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 34) }.glassButton(prominent: true)
+                        Button { Task { saved = (try? await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url) }) != nil } } label: { Label(saved ? "Gesichert" : "In Fotos sichern", systemImage: saved ? "checkmark" : "square.and.arrow.down").frame(maxWidth: .infinity).frame(height: 34) }.glassButton().disabled(saved)
                     }
                     Button("Neuen Film erstellen") { film.cancel() }
                 case .failed(let message):
                     Text(message).foregroundStyle(.secondary)
-                    Button("Noch einmal") { film.cancel() }.buttonStyle(.glass)
+                    Button("Noch einmal") { film.cancel() }.glassButton()
                 }
             }
             .padding(28).frame(maxWidth: .infinity, alignment: .leading)

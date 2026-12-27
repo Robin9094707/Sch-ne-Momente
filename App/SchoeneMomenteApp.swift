@@ -70,6 +70,15 @@ enum DebugLaunch {
             let i = model.index, tags = Set(i.insights.values.flatMap(\.tags)).sorted()
             try? "Index \(i.state) \(i.done)/\(i.total), \(i.insights.count) Fotos, Videos \(i.clips.mapValues { $0.map { "\($0.start)+\($0.length)" } }.values), Merkmale \(tags)".write(to: .documentsDirectory.appending(path: "index"), atomically: true, encoding: .utf8)
         }
+        if args.contains("-leute") {
+            let ids = await PhotoLibrary.everything().filter { $0.mediaType == .image }.map(\.localIdentifier).sorted()
+            await model.people.receive(["A", "B", "C"].enumerated().map { k, id in .init(id: id, faces: (0..<8).map { .init(id: "\(id)-\($0)", asset: ids[($0 + k * 5) % ids.count], box: CGRect(x: 0.5, y: 0.55, width: 0.25, height: 0.25)) }) })
+            model.people.me = "A"
+        }
+        if args.contains("-schmuck") {
+            var s = ShowSettings(); s.tvFrame = .glow; s.tvClock = .topRight; s.tvProgress = true; s.tvBack = .glass; s.tvFont = .rounded; s.tvAlways = [.stars]
+            model.show.settings = s
+        }
         if args.contains("-fernseher") { model.tv = CGSize(width: 1920, height: 1080) }
         if args.contains("-film") {
             model.film.start(title: "Testfilm", subtitle: "2019 – 2021", assets: await PhotoLibrary.everything(), insights: model.index.insights, settings: ShowSettings(), count: 3, music: .goldenestunde)
@@ -107,7 +116,7 @@ enum DebugLaunch {
         }
         if args.contains("-personen") { await people(model); return }
         guard let i = args.firstIndex(of: "-autostart"), args.count > i + 2 else { return }
-        var s = ShowSettings()
+        var s = args.contains("-schmuck") ? model.show.settings : ShowSettings()
         s.styles = [CollageStyle(rawValue: args[i + 1]) ?? .mosaic]
         s.photosPerCollage = Int(args[i + 2]) ?? 0
         s.duration = 6; s.videos = .off; s.mapFlights = .off; s.specialFrequency = .off

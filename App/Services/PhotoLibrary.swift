@@ -240,6 +240,11 @@ enum PhotoAnalyzer {
             case .sepia: input.applyingFilter("CISepiaTone", parameters: ["inputIntensity": 0.7]).applyingFilter("CIVignette", parameters: ["inputIntensity": 0.9, "inputRadius": 1.8])
             case .cinema: input.applyingFilter("CITemperatureAndTint", parameters: ["inputNeutral": CIVector(x: 6500, y: 0), "inputTargetNeutral": CIVector(x: 7300, y: -6)]).applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.1, kCIInputSaturationKey: 0.88]).applyingFilter("CIVignette", parameters: ["inputIntensity": 0.8, "inputRadius": 2])
             case .dream: input.clampedToExtent().applyingFilter("CIBloom", parameters: ["inputRadius": edge / 60, "inputIntensity": 0.7]).applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.85, kCIInputBrightnessKey: 0.02])
+            case .sunset: input.applyingFilter("CITemperatureAndTint", parameters: ["inputNeutral": CIVector(x: 6500, y: 0), "inputTargetNeutral": CIVector(x: 4700, y: 18)]).applyingFilter("CIVibrance", parameters: ["inputAmount": 0.3])
+            case .pastel: input.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.78, kCIInputContrastKey: 0.92, kCIInputBrightnessKey: 0.035])
+            case .silver: input.applyingFilter("CIPhotoEffectTonal").applyingFilter("CIVignette", parameters: ["inputIntensity": 0.6, "inputRadius": 1.7])
+            case .crisp: input.applyingFilter("CISharpenLuminance", parameters: ["inputSharpness": 0.55]).applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.06, kCIInputSaturationKey: 1.05])
+            case .polaroid: input.applyingFilter("CIPhotoEffectInstant")
             case .vivid: input.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.6]).applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.05])
             }
             return context.createCGImage(result, from: input.extent).map { UIImage(cgImage: $0) } ?? image

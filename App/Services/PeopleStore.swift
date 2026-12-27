@@ -33,6 +33,19 @@ import SwiftUI
     /// „Das bin ich“, damit „mit mir“ verstanden wird.
     var me: String? = UserDefaults.standard.string(forKey: "ich") { didSet { UserDefaults.standard.set(me, forKey: "ich"); if let me, profiles[me] == nil, clusters[me] != nil { profiles[me] = Profile(anchors: anchors(me)); saveProfiles() } } }
 
+    /// Wer „Mama“, „mein Bruder“ oder ein noch namenloser „Mia“ ist: Schlüssel → Personen.
+    private(set) var relations: [String: [String]] = UserDefaults.standard.dictionary(forKey: "beziehungen") as? [String: [String]] ?? [:]
+
+    func relate(_ slot: String, to ids: [String]) {
+        relations[slot] = ids.isEmpty ? nil : ids
+        UserDefaults.standard.set(relations, forKey: "beziehungen")
+        // „Wer ist Mia?“ beantwortet auch, wie dieses Gesicht heißt.
+        if slot.hasPrefix("name:"), ids.count == 1, let p = person(ids[0]), p.name == nil { rename(p.id, to: String(slot.dropFirst(5)).capitalized) }
+        rememberAnchors()
+    }
+    /// Welche Rolle jemand hat, zum Anzeigen.
+    func role(of id: String) -> String? { relations.first { $0.value.count == 1 && $0.value[0] == id && Relation.title($0.key) != nil }.flatMap { Relation.title($0.key) } }
+
     func tag(_ asset: String, as person: Person, _ on: Bool = true) {
         if on { tagged[asset, default: []].insert(person.id) } else { tagged[asset]?.remove(person.id); if tagged[asset]?.isEmpty == true { tagged[asset] = nil } }
         UserDefaults.standard.set(try? JSONEncoder().encode(tagged), forKey: "zugeordnet")
@@ -214,7 +227,7 @@ import SwiftUI
 
     private func rememberAnchors() {
         guard !clusters.isEmpty else { return }
-        for id in selection.union(hidden.keys).union([me].compactMap { $0 }) where clusters[id] != nil && profiles[id] == nil { profiles[id] = Profile(anchors: anchors(id)) }
+        for id in selection.union(hidden.keys).union([me].compactMap { $0 }).union(relations.values.joined()) where clusters[id] != nil && profiles[id] == nil { profiles[id] = Profile(anchors: anchors(id)) }
         saveProfiles()
     }
 

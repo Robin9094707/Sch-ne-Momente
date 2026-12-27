@@ -7,7 +7,7 @@ import SwiftUI
 protocol Titled: CaseIterable, Identifiable, Hashable { var title: String { get } }
 
 enum CollageStyle: String, Codable, Titled {
-    case mosaic, hero, prints, editorial, film, gallery, postcard, carousel, cinema, slices, ring, fan
+    case mosaic, hero, prints, editorial, film, gallery, postcard, carousel, cinema, slices, ring, fan, line, book, float, spotlight
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -23,6 +23,10 @@ enum CollageStyle: String, Codable, Titled {
         case .slices: "Schräge Bahnen"
         case .ring: "Bilderkreis"
         case .fan: "Fächer"
+        case .line: "Wäscheleine"
+        case .book: "Fotoalbum"
+        case .float: "Schwebende Bilder"
+        case .spotlight: "Im Rampenlicht"
         }
     }
     var symbol: String {
@@ -39,6 +43,10 @@ enum CollageStyle: String, Codable, Titled {
         case .slices: "line.3.horizontal.decrease"
         case .ring: "circle.hexagongrid.fill"
         case .fan: "rectangle.on.rectangle.angled"
+        case .line: "point.topleft.down.to.point.bottomright.curvepath"
+        case .book: "book.fill"
+        case .float: "square.3.layers.3d"
+        case .spotlight: "light.max"
         }
     }
 }
@@ -164,9 +172,9 @@ enum Mood: String, Codable, Titled {
 
 /// Besondere Folien zwischen den Collagen.
 enum Special: String, Codable, Titled {
-    case compare, quiz, years
+    case compare, quiz, years, puzzle, numbers
     var id: String { rawValue }
-    var title: String { switch self { case .compare: "Damals und heute"; case .quiz: "Quizfragen"; case .years: "Ein Mensch durch die Jahre" } }
+    var title: String { switch self { case .compare: "Damals und heute"; case .quiz: "Quizfragen"; case .years: "Ein Mensch durch die Jahre"; case .puzzle: "Bilderrätsel"; case .numbers: "Eure Geschichte in Zahlen" } }
 }
 
 enum Evening: String, Codable, Titled {
@@ -174,6 +182,58 @@ enum Evening: String, Codable, Titled {
     var id: String { rawValue }
     var title: String { switch self { case .off: "Aus"; case .auto: "Ab 21 Uhr"; case .on: "Immer" } }
     func isOn(hour: Int = Calendar.current.component(.hour, from: .now)) -> Bool { self == .on || (self == .auto && (hour >= 21 || hour < 6)) }
+}
+
+/// Wie viel sich in der App bewegen darf.
+enum Motion: String, Codable, Titled {
+    case calm, balanced, full
+    var id: String { rawValue }
+    var title: String { switch self { case .calm: "Sparsam"; case .balanced: "Ausgewogen"; case .full: "Volle Pracht" } }
+}
+
+enum ScreenCorner: String, Codable, Titled {
+    case off, topLeft, topRight, bottomRight
+    var id: String { rawValue }
+    var title: String { switch self { case .off: "Aus"; case .topLeft: "Oben links"; case .topRight: "Oben rechts"; case .bottomRight: "Unten rechts" } }
+    var alignment: Alignment { switch self { case .off, .topRight: .topTrailing; case .topLeft: .topLeading; case .bottomRight: .bottomTrailing } }
+}
+
+enum TextSide: String, Codable, Titled {
+    case left, center, right
+    var id: String { rawValue }
+    var title: String { switch self { case .left: "Links"; case .center: "Mitte"; case .right: "Rechts" } }
+    var frame: Alignment { switch self { case .left: .leading; case .center: .center; case .right: .trailing } }
+    var column: HorizontalAlignment { switch self { case .left: .leading; case .center: .center; case .right: .trailing } }
+    var lines: TextAlignment { switch self { case .left: .leading; case .center: .center; case .right: .trailing } }
+}
+
+enum TextBack: String, Codable, Titled {
+    case shade, glass, none
+    var id: String { rawValue }
+    var title: String { switch self { case .shade: "Weicher Schatten"; case .glass: "Glastafel"; case .none: "Nur Schrift" } }
+}
+
+enum TextFont: String, Codable, Titled {
+    case serif, modern, rounded, script
+    var id: String { rawValue }
+    var title: String { switch self { case .serif: "Klassisch"; case .modern: "Modern"; case .rounded: "Rund"; case .script: "Handschrift" } }
+    var design: Font.Design { switch self { case .serif, .script: .serif; case .modern: .default; case .rounded: .rounded } }
+    /// Überschrift in dieser Schrift.
+    func heading(_ size: CGFloat) -> Font { self == .script ? .custom("SnellRoundhand-Bold", size: size * 1.18) : .system(size: size, weight: .semibold, design: design) }
+}
+
+enum ScreenFrame: String, Codable, Titled {
+    case none, glow, mat, gold
+    var id: String { rawValue }
+    var title: String { switch self { case .none: "Randlos"; case .glow: "Leuchtender Rand"; case .mat: "Passepartout"; case .gold: "Goldrahmen" } }
+    /// Anteil der Bildschirmbreite, den der Rahmen auf jeder Seite einnimmt.
+    var width: Double { switch self { case .none: 0; case .glow: 0.03; case .mat: 0.045; case .gold: 0.032 } }
+}
+
+enum IdleScreen: String, Codable, Titled {
+    case photos, clock, wall
+    var id: String { rawValue }
+    var title: String { switch self { case .photos: "Lieblingsbilder"; case .clock: "Große Uhr"; case .wall: "Bilderwand" } }
 }
 
 // MARK: Einstellungen
@@ -218,7 +278,7 @@ struct ShowSettings: Codable, Equatable {
 
     var peopleSource = PeopleSource.auto
     var backgroundWork = true
-    var version = 5
+    var version = 6
     var titles = true
     var specials: Set<Special> = Set(Special.allCases)
     var specialFrequency = Frequency.rare
@@ -232,6 +292,26 @@ struct ShowSettings: Codable, Equatable {
     var onBeat = true
     var keepPlaying = true
     var liveAmount = Frequency.normal
+
+    /// Stärke des Glases von 0 (aus) bis 1 (kristallklar).
+    var glass = 0.5
+    var motion = Motion.balanced
+    var atmospheres: Set<Atmosphere> = Set(Atmosphere.allCases)
+    var ideas = true
+
+    var tvClock = ScreenCorner.off
+    var tvDate = true
+    var tvProgress = false
+    var tvTrack = true
+    var tvSide = TextSide.left
+    var tvBack = TextBack.shade
+    var tvFont = TextFont.serif
+    var tvFrame = ScreenFrame.none
+    var tvIdle = IdleScreen.photos
+    /// Eine Stimmung, die den ganzen Abend über allen Bildern liegt. Höchstens eine.
+    var tvAlways: Set<Atmosphere> = []
+    var tvMessage = ""
+    var tvBrightness = 1.0
 
     /// Neue Felder bekommen ihren Standardwert, alte Einstellungen bleiben bei Updates erhalten.
     static func decode(_ data: Data) -> ShowSettings {
@@ -252,13 +332,21 @@ struct ShowSettings: Codable, Equatable {
         }
         // Wer vor 3.1 alles eingeschaltet hatte, bekommt auch das Neue.
         if (saved["version"] as? Int ?? 0) < 5 {
-            if out.styles.isSuperset(of: Set(CollageStyle.allCases).subtracting([.ring, .fan])) { out.styles = fresh.styles }
+            if out.styles.isSuperset(of: Set(CollageStyle.allCases).subtracting([.ring, .fan, .line, .book, .float, .spotlight])) { out.styles = fresh.styles }
             if out.transitions.count >= 13 { out.transitions = fresh.transitions }
             if out.effects.count >= 6 { out.effects = fresh.effects }
         }
         if (saved["version"] as? Int ?? 0) < 4 {
-            if out.styles.isSuperset(of: Set(CollageStyle.allCases).subtracting([.slices, .ring, .fan])) { out.styles = fresh.styles }
+            if out.styles.isSuperset(of: Set(CollageStyle.allCases).subtracting([.slices, .ring, .fan, .line, .book, .float, .spotlight])) { out.styles = fresh.styles }
             if out.specials.isSuperset(of: [.compare, .quiz]) { out.specials = fresh.specials }
+        }
+        if (saved["version"] as? Int ?? 0) < 6 {
+            if out.styles.isSuperset(of: Set(CollageStyle.allCases).subtracting([.line, .book, .float, .spotlight])) { out.styles = fresh.styles }
+            if out.transitions.count >= 21 { out.transitions = fresh.transitions }
+            if out.effects.count >= 9 { out.effects = fresh.effects }
+            if out.specials.isSuperset(of: [.compare, .quiz, .years]) { out.specials = fresh.specials }
+            // Die Uhr am Fernseher hat jetzt ihren eigenen Platz.
+            if out.showClock { out.tvClock = .topRight }
         }
         out.version = fresh.version
         return out
@@ -400,6 +488,9 @@ struct ClipPlayback {
 
 struct TitleCard { let title: String; let subtitle: String; var isOpening = false }
 
+/// Eine Zahl aus der eigenen Geschichte, etwa „1.204 Bilder“.
+struct Fact: Equatable, Hashable { let value: Int; let label: String }
+
 struct Quiz: Equatable {
     let question: String
     let options: [String]
@@ -414,6 +505,14 @@ struct Quiz: Equatable {
         return Quiz(question: "In welchem Jahr war das?", options: list.map(String.init), answer: list.firstIndex(of: year)!)
     }
 
+    static func month(_ month: Int, using r: inout some RandomNumberGenerator) -> Quiz {
+        let names = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+        // Nachbarmonate wären nicht zu unterscheiden.
+        let far = (1...12).filter { let d = abs($0 - month); return min(d, 12 - d) >= 3 }.shuffled(using: &r)
+        let second = far[0], third = far.first { let d = abs($0 - second); return min(d, 12 - d) >= 2 } ?? far[1], list = [month, second, third].sorted()
+        return Quiz(question: "In welchem Monat war das?", options: list.map { names[$0 - 1] }, answer: list.firstIndex(of: month)!)
+    }
+
     static func place(_ place: String, others: [String], question: String = "Wo war das?", using r: inout some RandomNumberGenerator) -> Quiz? {
         let wrong = Array(Set(others).subtracting([place])).sorted().shuffled(using: &r).prefix(2)
         guard wrong.count == 2 else { return nil }
@@ -423,7 +522,7 @@ struct Quiz: Equatable {
 }
 
 @MainActor @Observable final class Slide: Identifiable {
-    enum Content { case photos(CollageStyle), place(PlaceCard), clip(ClipPlayback), title(TitleCard), quiz(Quiz), compare(String, String), years(String, [String]) }
+    enum Content { case photos(CollageStyle), place(PlaceCard), clip(ClipPlayback), title(TitleCard), quiz(Quiz), compare(String, String), years(String, [String]), puzzle(String), numbers([Fact]) }
 
     let id = UUID()
     let content: Content
@@ -470,6 +569,8 @@ struct Quiz: Equatable {
         case .title(let t): ("textformat", t.title)
         case .quiz(let q): ("questionmark.bubble.fill", q.question)
         case .years(let name, _): ("person.crop.circle.badge.clock", name)
+        case .puzzle(let q): ("puzzlepiece.fill", q)
+        case .numbers: ("number", "Eure Geschichte in Zahlen")
         case .compare(let a, let b): ("clock.arrow.2.circlepath", "\(a) und \(b)")
         }
     }
@@ -487,11 +588,14 @@ struct Quiz: Equatable {
         case .title(let t): t.isOpening ? 4.5 : 4
         case .quiz: max(standard, 13)
         case .compare, .years: standard + 2
+        case .puzzle: max(standard + 4, 16)
+        case .numbers: max(standard, 11)
         }
     }
 
-    func layout(in size: CGSize, gap: CGFloat, margin: CGFloat) -> [CGRect] {
-        let key = "\(Int(size.width))x\(Int(size.height))-\(Int(gap * 10))-\(Int(margin))"
+    /// - Parameter part: nur diese Bilder, etwa eine Seite im Album.
+    func layout(in size: CGSize, gap: CGFloat, margin: CGFloat, part: Range<Int>? = nil) -> [CGRect] {
+        let key = "\(Int(size.width))x\(Int(size.height))-\(Int(gap * 10))-\(Int(margin))-\(part?.lowerBound ?? 0)-\(part?.count ?? 0)", items = part.map { Array(self.items[$0]) } ?? self.items
         if let hit = layouts[key] { return hit }
         let rects = LayoutEngine.mosaic(items: items.map { LayoutItem(aspect: $0.aspect, focus: $0.focus) }, in: size, gap: gap, margin: margin, seed: seed)
         layouts[key] = rects

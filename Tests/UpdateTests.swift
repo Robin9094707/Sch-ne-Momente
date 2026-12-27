@@ -157,7 +157,7 @@ final class UpdateTests: XCTestCase {
     @MainActor func testTransitionsEndFullyCovered() throws {
         for size in [CGSize(width: 90, height: 196), CGSize(width: 192, height: 108)] {
             for kind in SlideTransition.allCases {
-                for p in [0.999, 1.0] {
+                for p in [0.991, 0.999, 1.0] where p > 0.995 || [.honeycomb, .brush, .ink, .shutter, .snowfall, .burst, .spiral, .wave].contains(kind) {
                     let r = ImageRenderer(content: ZStack { Color.black; Color.white.modifier(Reveal(p: p, kind: kind)) }.frame(width: size.width, height: size.height))
                     r.scale = 1
                     let cg = try XCTUnwrap(r.cgImage), w = cg.width, h = cg.height
@@ -170,6 +170,60 @@ final class UpdateTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testUnknownPeopleBecomePlaceholders() {
+        func parse(_ t: String, _ relations: [String: [String]] = [:], names: [String] = []) -> SearchFilter { SearchParser.parse(t, people: [("1", "Anna"), ("2", "Ben Muster"), ("3", "Ben Beispiel")], places: [("x", "Barcelona, Spanien")], me: ("9", "Ich"), relations: relations, names: names) }
+        let open = parse("Ich und meine Mama am Strand")
+        XCTAssertEqual(open.slots.map(\.key), ["mama"]); XCTAssertEqual(open.people, ["9"]); XCTAssertEqual(open.scene, "Strand"); XCTAssertEqual(open.slots[0].question, "Wer ist deine Mama?")
+        let known = parse("Ich und meine Mama am Strand", ["mama": ["7"]])
+        XCTAssertTrue(known.slots.isEmpty); XCTAssertEqual(Set(known.people), ["9", "7"])
+        XCTAssertEqual(parse("Papas Geburtstag").slots.map(\.key), ["papa"]); XCTAssertEqual(parse("Urlaub ohne meinen Bruder").slots.first?.isExcluded, true)
+        XCTAssertTrue(parse("Eine Mutter mit Kind").slots.isEmpty, "Das beschreibt ein Bild, nicht die eigene Mutter"); XCTAssertTrue(parse("Abendessen mit Freunden").slots.isEmpty)
+        XCTAssertEqual(parse("Meine Familie an Weihnachten", ["familie": ["1", "4"]]).anyOf, [["1", "4"]])
+        XCTAssertEqual(parse("Anna und Mia", names: ["Anna", "Mia"]).slots.map(\.key), ["name:mia"])
+        XCTAssertEqual(parse("Ben im Sommer").slots.first?.among.sorted(), ["2", "3"], "Zwei heißen Ben, also wird gefragt"); XCTAssertEqual(parse("Ben Muster im Sommer").people, ["2"])
+        XCTAssertEqual(parse("Ben im Sommer", ["name:ben": ["3"]]).people, ["3"])
+    }
+
+    func testDescriptionsSteerTheShow() {
+        func parse(_ t: String) -> SearchFilter { SearchParser.parse(t, people: [("1", "Anna")], places: [], now: day(2026, 6, 15)) }
+        let calm = parse("Anna am Strand, ganz ruhig, eine halbe Stunde")
+        XCTAssertEqual(calm.program, .fireside); XCTAssertEqual(calm.minutes, 30); XCTAssertEqual(calm.scene, "Strand"); XCTAssertEqual(calm.people, ["1"])
+        XCTAssertEqual(parse("vor drei Jahren").years, [2023]); XCTAssertEqual(parse("Anna vor 5 Jahren").years, [2021]); XCTAssertEqual(parse("90er").years, Set(1990...1999))
+        XCTAssertTrue(parse("letzte Woche").matches(.init(date: day(2026, 6, 6)))); XCTAssertFalse(parse("letzte Woche").matches(.init(date: day(2026, 5, 1))))
+        XCTAssertFalse(parse("Strand ohne Hund").matches(.init(tags: ["beach", "dog"]))); XCTAssertTrue(parse("Strand ohne Hund").matches(.init(tags: ["beach"])))
+        XCTAssertEqual(parse("Anna ohne Brille").withoutScenes, ["brille"]); XCTAssertTrue(parse("Nur wir zwei").isPrivate)
+        XCTAssertEqual(parse("Strand ohne Menschen").wantsFaces, false)
+    }
+
+    func testVagueDescriptionsAskBack() {
+        let library = FollowUp.Library(people: ["Anna"], years: [2025, 2024], places: ["Barcelona"], topics: [.beach])
+        func ask(_ t: String, _ n: Int) -> [FollowUp] { FollowUp.next(for: SearchParser.parse(t, people: [("1", "Anna")], places: []), count: n, in: library) }
+        XCTAssertEqual(ask("Schöne Momente", 0).map(\.id), ["wer", "wann", "was"]); XCTAssertEqual(ask("Anna", 500).map(\.id), ["wann", "was", "wo"]); XCTAssertTrue(ask("Anna am Strand 2025", 12).isEmpty)
+        // Jede Antwort muss die Suche auch wirklich weiterbringen.
+        for q in ask("Schöne Momente", 0) { for a in q.answers {
+            let f = SearchParser.parse(FollowUp.add(a, to: "Schöne Momente"), people: [("1", "Anna")], places: []); XCTAssertFalse(f.isEmpty, a.text); XCTAssertTrue(f.unknown.isEmpty, "\(a.text): \(f.unknown)")
+        } }
+    }
+
+    func testIdeasInventNothing() {
+        XCTAssertTrue(Muse.isHonest("Annas Sommer", for: "Anna im Sommer")); XCTAssertTrue(Muse.isHonest("Momente mit Anna am Strand", for: "Anna am Strand"))
+        XCTAssertFalse(Muse.isHonest("Annas Hochzeit", for: "Anna im Sommer")); XCTAssertFalse(Muse.isHonest("Sommer 2019", for: "Sommer 2020"))
+        for (text, _) in Muse.drafts(people: ["Anna", "Ben"], places: ["Rom"], years: [2024], topics: [.beach, .snow]) {
+            let f = SearchParser.parse(text, people: [("1", "Anna"), ("2", "Ben")], places: [("r", "Rom, Italien")]); XCTAssertFalse(f.isEmpty, text); XCTAssertTrue(f.slots.isEmpty && f.unknown.isEmpty, text)
+        }
+    }
+
+    func testVersionFiveBringsNewThings() {
+        var old = ShowSettings(); old.version = 5; old.showClock = true
+        old.styles = Set(CollageStyle.allCases).subtracting([.line, .book, .float, .spotlight]); old.transitions = Set(SlideTransition.allCases.prefix(21)); old.effects = Set(PhotoEffect.allCases.prefix(9)); old.specials = [.compare, .quiz, .years]
+        let s = ShowSettings.decode(try! JSONEncoder().encode(old))
+        XCTAssertEqual(s.styles, Set(CollageStyle.allCases)); XCTAssertEqual(s.transitions, Set(SlideTransition.allCases)); XCTAssertEqual(s.effects, Set(PhotoEffect.allCases)); XCTAssertEqual(s.specials, Set(Special.allCases)); XCTAssertEqual(s.tvClock, .topRight)
+        old.styles = [.hero]; XCTAssertEqual(ShowSettings.decode(try! JSONEncoder().encode(old)).styles, [.hero], "Eine eigene Auswahl bleibt")
+        var r = SeededRandom(2); for m in 1...12 { let q = Quiz.month(m, using: &r); XCTAssertEqual(Set(q.options).count, 3) }
+        for a in 0..<Program.acts.count { XCTAssertFalse(Program.grand.applied(to: ShowSettings(), act: a).styles.isEmpty) }
+        for x in stride(from: 0.02, through: 1, by: 0.02) { XCTAssertTrue((0...0.61).contains(GlassLook.shade(x) ?? 0)) }
     }
 
     func testCaptionsOnlyNameWhatIsThere() {

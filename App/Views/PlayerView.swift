@@ -68,6 +68,24 @@ struct ProgramMenu: View {
     }
 }
 
+/// Die schönsten Schalter für das Fernsehbild, ohne die Fernbedienung zu verlassen.
+private struct ScreenMenu: View {
+    @Bindable var show: ShowEngine
+    var body: some View {
+        Menu {
+            Picker("Stimmung den ganzen Abend", systemImage: "sparkles", selection: Binding(get: { show.settings.tvAlways.first }, set: { show.settings.tvAlways = $0.map { [$0] } ?? [] })) {
+                Text("Nichts").tag(Atmosphere?.none)
+                ForEach(Atmosphere.allCases) { Text($0.title).tag(Atmosphere?.some($0)) }
+            }
+            .pickerStyle(.menu)
+            Picker("Rahmen", systemImage: "photo.artframe", selection: $show.settings.tvFrame) { ForEach(ScreenFrame.allCases) { Text($0.title).tag($0) } }.pickerStyle(.menu)
+            Picker("Uhr", systemImage: "clock", selection: $show.settings.tvClock) { ForEach(ScreenCorner.allCases) { Text($0.title).tag($0) } }.pickerStyle(.menu)
+            Picker("Schrift", systemImage: "textformat", selection: $show.settings.tvFont) { ForEach(TextFont.allCases) { Text($0.title).tag($0) } }.pickerStyle(.menu)
+            Toggle("Fortschrittslinie", systemImage: "minus", isOn: $show.settings.tvProgress)
+        } label: { Label("Fernsehbild", systemImage: "tv").font(.subheadline.weight(.medium)) }
+    }
+}
+
 /// Hält die Show an, solange man Gesichter prüft, und beginnt mit dem Bild, das gerade zu sehen ist.
 private struct FaceSheet: ViewModifier {
     @Environment(AppModel.self) private var model
@@ -89,9 +107,9 @@ private struct ProblemCard: View {
     var body: some View {
         VStack(spacing: 16) {
             Text(text).multilineTextAlignment(.center)
-            Button(action: close) { Text("Schließen").foregroundStyle(.black) }.buttonStyle(.glassProminent)
+            Button(action: close) { Text("Schließen").foregroundStyle(.black) }.glassButton(prominent: true)
         }
-        .padding(28).glassEffect(.regular, in: .rect(cornerRadius: 28)).padding(32)
+        .padding(28).pane(in: .rect(cornerRadius: 28)).padding(32)
     }
 }
 
@@ -104,7 +122,7 @@ private struct RoundButton: View {
         Button(action: action) {
             Image(systemName: symbol).font(big ? .title2 : .body).contentTransition(.symbolEffect(.replace)).frame(width: big ? 44 : 28, height: big ? 44 : 32)
         }
-        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(label)
+        .glassButton().buttonBorderShape(.circle).accessibilityLabel(label)
     }
 }
 
@@ -154,14 +172,14 @@ private struct DevicePlayer: View {
                 RoundButton(symbol: "xmark", label: "Beenden") { show.stop(); show.dismissProblem() }
                 Spacer()
                 if let s = show.session {
-                    Text(s.title).font(.footnote.weight(.semibold)).lineLimit(1).padding(.horizontal, 16).padding(.vertical, 10).glassEffect()
+                    Text(s.title).font(.footnote.weight(.semibold)).lineLimit(1).padding(.horizontal, 16).padding(.vertical, 10).pane()
                 }
                 Spacer()
                 RoundButton(symbol: "slider.horizontal.3", label: "Einstellungen") { showSettings = true }
             }
             Spacer()
-            if let toast { Text(toast).font(.callout).padding(.horizontal, 18).padding(.vertical, 10).glassEffect().transition(.opacity) }
-            if let track = show.music.title { Label(track, systemImage: "music.note").font(.footnote).padding(.horizontal, 14).padding(.vertical, 8).glassEffect() }
+            if let toast { Text(toast).font(.callout).padding(.horizontal, 18).padding(.vertical, 10).pane().transition(.opacity) }
+            if let track = show.music.title { Label(track, systemImage: "music.note").font(.footnote).padding(.horizontal, 14).padding(.vertical, 8).pane() }
             GlassEffectContainer(spacing: 14) {
                 HStack(spacing: 14) {
                     RoundButton(symbol: "backward.fill", label: "Vorherige Folie") { show.previous(); scheduleHide() }
@@ -169,7 +187,7 @@ private struct DevicePlayer: View {
                     RoundButton(symbol: "forward.fill", label: "Nächste Folie") { show.next(); scheduleHide() }
                     RoundButton(symbol: "person.crop.circle.badge.questionmark", label: "Wer ist hier zu sehen?") { showFaces = true }
                     Menu { MoreMenu(show: show, onScreen: onScreen, showFaces: $showFaces, flash: flash) } label: { Image(systemName: "ellipsis").font(.body).frame(width: 28, height: 32) }
-                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Mehr")
+                        .glassButton().buttonBorderShape(.circle).accessibilityLabel("Mehr")
                 }
             }
         }
@@ -225,7 +243,7 @@ struct RemoteView: View {
     var body: some View {
         ZStack {
             AmbientBackground()
-            Color.clear.overlay { if let b = show.current?.backdrop { Image(uiImage: b).resizable().scaledToFill().opacity(0.35).blur(radius: 30) } }
+            Color.clear.overlay { if let b = show.current?.backdrop { Image(uiImage: b).resizable().scaledToFill().opacity(0.35) } }
                 .clipped().ignoresSafeArea().allowsHitTesting(false)
             GeometryReader { geo in
                 ScrollView {
@@ -245,7 +263,7 @@ struct RemoteView: View {
                 .scrollIndicators(.hidden)
             }
             if let problem = show.problem { ProblemCard(text: problem) { show.stop(); show.dismissProblem() } }
-            if let toast { Text(toast).font(.callout).padding(.horizontal, 18).padding(.vertical, 10).glassEffect().frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 20).transition(.opacity) }
+            if let toast { Text(toast).font(.callout).padding(.horizontal, 18).padding(.vertical, 10).pane().frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 20).transition(.opacity) }
             if isDimmed { Color.black.ignoresSafeArea().onTapGesture { dim(false) }.accessibilityLabel("Bildschirm wieder einschalten") }
         }
         .statusBarHidden(isDimmed).persistentSystemOverlays(isDimmed ? .hidden : .automatic)
@@ -320,7 +338,7 @@ struct RemoteView: View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
                 ForEach(["❤️", "😍", "😂", "🥹", "👏", "🎉"], id: \.self) { e in
-                    Button { show.react(e) } label: { Text(e).font(.title2).frame(width: 46, height: 46) }.buttonStyle(PressStyle()).glassEffect(.regular.interactive(), in: .circle)
+                    Button { show.react(e) } label: { Text(e).font(.title2).frame(width: 46, height: 46) }.buttonStyle(PressStyle()).pane(in: .circle, touch: true)
                 }
             }
         }
@@ -333,7 +351,7 @@ struct RemoteView: View {
             ForEach(Array(q.options.enumerated()), id: \.offset) { i, option in
                 let right = slide.isRevealed && i == q.answer
                 Button { show.answer(i) } label: { Text(option).font(.headline).foregroundStyle(right ? .black : .white).frame(maxWidth: .infinity).frame(height: 50) }
-                    .buttonStyle(PressStyle()).glassEffect(right ? .regular.tint(Theme.gold) : slide.picked == i ? .regular.tint(.red.opacity(0.6)) : .regular.interactive(), in: .rect(cornerRadius: 20))
+                    .buttonStyle(PressStyle()).pane(in: .rect(cornerRadius: 20), touch: true, tint: right ? Theme.gold : slide.picked == i ? .red.opacity(0.6) : nil)
                     .disabled(slide.isRevealed)
             }
             if show.score.total > 0 { Text("\(show.score.right) von \(show.score.total) richtig").font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
@@ -347,7 +365,7 @@ struct RemoteView: View {
                 RoundButton(symbol: "backward.fill", label: "Vorherige Folie") { show.previous() }
                 RoundButton(symbol: show.isPaused ? "play.fill" : "pause.fill", label: show.isPaused ? "Weiter" : "Pause", big: true) { show.togglePause() }
                 RoundButton(symbol: "forward.fill", label: "Nächste Folie") { show.next() }
-                Menu { MoreMenu(show: show, onScreen: onScreen, showFaces: $showFaces, flash: flash) } label: { Image(systemName: "ellipsis").frame(width: 28, height: 32) }.buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Mehr")
+                Menu { MoreMenu(show: show, onScreen: onScreen, showFaces: $showFaces, flash: flash) } label: { Image(systemName: "ellipsis").frame(width: 28, height: 32) }.glassButton().buttonBorderShape(.circle).accessibilityLabel("Mehr")
             }
         }
     }
@@ -393,9 +411,9 @@ struct RemoteView: View {
                 Button { model.surprise() } label: { Label("Überraschen", systemImage: "dice.fill").frame(maxWidth: .infinity).frame(height: 30) }
                 Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 30, height: 30) }.accessibilityLabel("Einstellungen")
             }
-            .buttonStyle(.glass)
+            .glassButton()
             VStack(spacing: 14) {
-                HStack { ProgramMenu(show: show); Spacer() }
+                HStack { ProgramMenu(show: show); Spacer(); ScreenMenu(show: show) }
                 Label { Slider(value: $show.settings.duration, in: 5...60, step: 1) { Text("Tempo") } } icon: { Image(systemName: "timer").accessibilityHidden(true) }.disabled(show.program != nil)
                 if show.settings.music != .off, show.settings.music != .external {
                     Label { Slider(value: $show.settings.volume, in: 0.05...1) { Text("Lautstärke") } } icon: { Image(systemName: "speaker.wave.2.fill").accessibilityHidden(true) }
@@ -403,7 +421,7 @@ struct RemoteView: View {
                 if show.settings.keepPlaying { Label(model.away.isReady ? "Läuft weiter, wenn du die App verlässt" : model.away.isPreparing ? "Weiterlaufen ohne App wird vorbereitet" : "Weiterlaufen ohne App folgt gleich", systemImage: model.away.isReady ? "checkmark.circle.fill" : "hourglass").font(.footnote).foregroundStyle(model.away.isReady ? Theme.gold : .secondary).frame(maxWidth: .infinity, alignment: .leading) }
                 if let track = show.music.title { Label(track, systemImage: "music.note").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
             }
-            .padding(18).glassEffect(.regular, in: .rect(cornerRadius: 26))
+            .padding(18).pane(in: .rect(cornerRadius: 26))
         }
     }
 

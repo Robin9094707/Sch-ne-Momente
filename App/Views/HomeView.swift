@@ -27,6 +27,7 @@ struct MainView: View {
         .task(id: model.index.revision) {
             guard model.index.isLoaded else { return }
             await model.refreshDiscover()
+            model.muse.think(model)
         }
     }
 
@@ -71,6 +72,7 @@ struct TodayView: View {
                     wishCard
                     if !model.show.sessions.sessions.isEmpty { continueRow }
                     if !model.search.wishes.isEmpty { wishRow }
+                    if !model.muse.ideas.isEmpty { ideaRow }
                     programs
                     mediaRow
                     peopleRow
@@ -126,8 +128,8 @@ struct TodayView: View {
                     Button { if let pick { model.open(pick.source, title: pick.title) } else { model.open(.all, title: "Alle Momente") } } label: {
                         Label(model.tv == nil ? "Abspielen" : "Auf dem Fernseher", systemImage: model.tv == nil ? "play.fill" : "play.tv.fill").font(.headline).foregroundStyle(.black).padding(.horizontal, 10).frame(height: 32)
                     }
-                    .buttonStyle(.glassProminent)
-                    Button { model.surprise() } label: { Label("Überraschen", systemImage: "dice.fill").font(.headline).padding(.horizontal, 4).frame(height: 32) }.buttonStyle(.glass)
+                    .glassButton(prominent: true)
+                    Button { model.surprise() } label: { Label("Überraschen", systemImage: "dice.fill").font(.headline).padding(.horizontal, 4).frame(height: 32) }.glassButton()
                 }
                 .disabled(model.isPreparing)
             }
@@ -143,23 +145,30 @@ struct TodayView: View {
     private var wishCard: some View {
         Button { showWish = true } label: {
             HStack(spacing: 16) {
-                Image(systemName: "sparkles").font(.title2).foregroundStyle(.black).frame(width: 48, height: 48).background(Theme.gold, in: .circle).symbolEffect(.breathe)
+                Image(systemName: "sparkles").font(.title2).foregroundStyle(.black).frame(width: 48, height: 48).background(Theme.gold, in: .circle).symbolEffect(.breathe, isActive: Look.shared.motion == .full)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Beschreib deinen Moment").font(.system(.headline, design: .serif))
-                    Text("„Ich und mein Roller im Sommer“").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text("„Ich und meine Mama im Sommer“").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .padding(16).contentShape(.rect)
         }
-        .buttonStyle(PressStyle()).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28)).padding(.horizontal, 20)
+        .buttonStyle(PressStyle()).pane(in: .rect(cornerRadius: 28), touch: true).padding(.horizontal, 20)
     }
 
     private var wishRow: some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionTitle("Deine Momente", "Von dir beschrieben. Neue Bilder kommen von selbst dazu.")
             ScrollView(.horizontal) { LazyHStack(spacing: 14) { ForEach(model.search.wishes) { WishCard(wish: $0, space: space) } }.padding(.horizontal, 20) }.scrollIndicators(.hidden)
+        }
+    }
+
+    private var ideaRow: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle("Für heute ausgedacht", "Jeden Tag neu, nur aus deinen eigenen Bildern.")
+            ScrollView(.horizontal) { LazyHStack(spacing: 14) { ForEach(model.muse.ideas) { IdeaCard(idea: $0, space: space) } }.padding(.horizontal, 20) }.scrollIndicators(.hidden)
         }
     }
 
@@ -170,7 +179,7 @@ struct TodayView: View {
                 NavigationLink(value: Showcase(source: .search(title), title: title, origin: "bewegt")) {
                     Label(title, systemImage: title == "Videos" ? "video.fill" : "livephoto").font(.system(.headline, design: .serif)).frame(maxWidth: .infinity).frame(height: 58).contentShape(.rect)
                 }
-                .buttonStyle(PressStyle()).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+                .buttonStyle(PressStyle()).pane(in: .rect(cornerRadius: 22), touch: true)
             }
         }
         .padding(.horizontal, 20)
@@ -178,7 +187,7 @@ struct TodayView: View {
 
     private var limitedHint: some View {
         Label("Die App sieht nur einzelne freigegebene Fotos. Erlaube in den iOS-Einstellungen den Zugriff auf alle Fotos.", systemImage: "exclamationmark.triangle")
-            .font(.footnote).padding(16).glassEffect(.regular, in: .rect(cornerRadius: 20)).padding(.horizontal, 20)
+            .font(.footnote).padding(16).pane(in: .rect(cornerRadius: 20)).padding(.horizontal, 20)
     }
 
     private var continueRow: some View {
@@ -274,7 +283,7 @@ struct TodayView: View {
                 Spacer()
                 Image(systemName: "chevron.right").foregroundStyle(.tertiary)
             }
-            .padding(20).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+            .padding(20).pane(in: .rect(cornerRadius: 26), touch: true)
         }
         .buttonStyle(.plain).padding(.horizontal, 20)
     }
@@ -310,6 +319,20 @@ private struct WishCard: View {
     private func score(_ a: PHAsset) -> Float { model.index.insights[a.localIdentifier]?.score ?? 0 }
 }
 
+private struct IdeaCard: View {
+    let idea: Muse.Idea
+    let space: Namespace.ID
+    @Environment(AppModel.self) private var model
+    @State private var cover: PHAsset?
+    var body: some View {
+        let target = Showcase(source: .search(idea.text), title: idea.title, origin: "idee")
+        NavigationLink(value: target) { CoverCard(title: idea.title, detail: "\(idea.count.formatted()) Bilder", symbol: idea.symbol, asset: cover, width: 190, height: 236) }
+            .buttonStyle(PressStyle()).matchedTransitionSource(id: target, in: space)
+            .contextMenu { Button("Abspielen", systemImage: "play") { model.open(.search(idea.text), title: idea.title) }; Button("Dauerhaft merken", systemImage: "bookmark") { model.search.keep(Wish(text: idea.text, title: idea.title)) } }
+            .task(id: "\(idea.cover ?? "")\(model.veilRevision)") { cover = await PhotoLibrary.assets(ids: [idea.cover].compactMap { $0 }).first(where: model.allows) }
+    }
+}
+
 private struct SessionCard: View {
     let session: ShowSession
     @Environment(AppModel.self) private var model
@@ -333,7 +356,7 @@ struct PeopleView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text("Tippe auf ein oder mehrere Gesichter. Halte eines gedrückt, um ihm einen Namen zu geben. Dann stehen die Namen auch in den Bildtexten.")
+                    Text("Tippe auf ein oder mehrere Gesichter. Halte eines gedrückt, um ihm einen Namen oder eine Rolle wie „Mama“ zu geben.")
                         .font(.subheadline).foregroundStyle(.secondary)
                     if !store.persons.isEmpty { filters }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 14)], spacing: 22) {
@@ -343,6 +366,12 @@ struct PeopleView: View {
                                 .contextMenu {
                                     Button("Name ändern", systemImage: "pencil") { newName = person.name ?? ""; renaming = person }
                                     Button(store.me == person.id ? "Das bin doch nicht ich" : "Das bin ich", systemImage: "person.crop.circle.badge.checkmark") { store.me = store.me == person.id ? nil : person.id }
+                                    Menu("Das ist …", systemImage: "figure.2.and.child.holdinghands") {
+                                        ForEach(Relation.choices, id: \.key) { r in
+                                            let isIt = store.relations[r.key] == [person.id]
+                                            Button { store.relate(r.key, to: isIt ? [] : [person.id]) } label: { if isIt { Label(r.title, systemImage: "checkmark") } else { Text(r.title) } }
+                                        }
+                                    }
                                     Button("Nie zeigen", systemImage: "eye.slash", role: .destructive) { withAnimation { store.setHidden(person, true) } }
                                     Button("Sofort abspielen", systemImage: "play") { Task { await model.play(.people([person.id], together: false), title: person.name ?? "Ein Lieblingsmensch") } }
                                 }
@@ -388,7 +417,7 @@ struct PeopleView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(18).glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .padding(18).pane(in: .rect(cornerRadius: 24))
         .animation(.smooth, value: store.selection.isEmpty)
     }
 
@@ -397,7 +426,7 @@ struct PeopleView: View {
             ContentUnavailableView {
                 Label("Die Gesichtsanalyse ist hier nicht möglich", systemImage: "person.crop.circle.badge.exclamationmark")
             } description: { Text("Unter Entdecken kannst du Bilder selbst wählen. In der Fotoauswahl von Apple lässt sich nach Personen suchen.\n\n\(message)") } actions: {
-                Button("Erneut versuchen") { model.index.resumeIfNeeded() }.buttonStyle(.glass)
+                Button("Erneut versuchen") { model.index.resumeIfNeeded() }.glassButton()
             }
         } else if model.index.isWorking || model.people.phase != .ready {
             ContentUnavailableView("Gesichter werden gesucht", systemImage: "person.2.crop.square.stack", description: Text("Die ersten erscheinen nach wenigen Minuten. Du kannst die App dabei ganz normal benutzen."))
@@ -414,7 +443,7 @@ struct PeopleView: View {
             }
             .font(.title3.weight(.semibold)).foregroundStyle(.black).frame(height: 38).frame(maxWidth: 460)
         }
-        .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large)
+        .glassButton(prominent: true).buttonBorderShape(.capsule).controlSize(.large)
         .disabled(model.isPreparing).padding(.horizontal, 20).padding(.bottom, 8)
     }
 }
@@ -440,7 +469,7 @@ struct HiddenPeopleView: View {
                     Toggle("Besonders streng", isOn: Bindable(store).isStrict)
                     Text("Lässt auch Bilder weg, auf denen ein Gesicht nicht zugeordnet werden konnte. Dadurch werden es weniger Bilder.").font(.footnote).foregroundStyle(.secondary)
                 }
-                .padding(18).glassEffect(.regular, in: .rect(cornerRadius: 24))
+                .padding(18).pane(in: .rect(cornerRadius: 24))
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 14)], spacing: 22) {
                     ForEach(store.persons) { p in
                         Button { withAnimation(.bouncy) { store.setHidden(p, !store.isHidden(p)) } } label: { PersonBadge(person: p, isOn: false, isHidden: store.isHidden(p)) }
@@ -482,7 +511,7 @@ struct PersonBadge: View {
             .shadow(color: isOn ? Theme.gold.opacity(0.45) : .clear, radius: 16)
             .scaleEffect(isOn ? 1.04 : 1)
             VStack(spacing: 2) {
-                Text(person.name ?? "Unbenannt").font(.subheadline.weight(.medium)).foregroundStyle(person.name == nil ? .secondary : .primary).lineLimit(1)
+                Text(person.name ?? model.people.role(of: person.id) ?? "Unbenannt").font(.subheadline.weight(.medium)).foregroundStyle(person.name == nil && model.people.role(of: person.id) == nil ? .secondary : .primary).lineLimit(1)
                 Text("\(person.count.formatted()) Bilder").font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -539,7 +568,7 @@ struct DiscoverView: View {
 
     private func tile(_ title: String, _ symbol: String) -> some View {
         HStack(spacing: 10) { Image(systemName: symbol).foregroundStyle(Theme.gold); Text(title).lineLimit(1).minimumScaleFactor(0.7); Spacer(minLength: 0) }
-            .font(.headline).padding(.horizontal, 16).frame(maxWidth: .infinity).frame(height: 56).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+            .font(.headline).padding(.horizontal, 16).frame(maxWidth: .infinity).frame(height: 56).pane(in: .rect(cornerRadius: 22), touch: true)
     }
 
     private func grid(_ title: String, _ list: [Discover.Collection]) -> some View {
@@ -608,7 +637,7 @@ struct WelcomeView: View {
                     Text(model.access == .notDetermined ? "Fotos freigeben" : "Zugriff in den Einstellungen erlauben")
                         .font(.title3.weight(.semibold)).foregroundStyle(.black).frame(maxWidth: 420).frame(height: 38)
                 }
-                .buttonStyle(.glassProminent).controlSize(.large)
+                .glassButton(prominent: true).controlSize(.large)
             }
             .padding(28)
         }

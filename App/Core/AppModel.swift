@@ -11,6 +11,7 @@ import SwiftUI
     let discover = Discover()
     let search = SearchService()
     let film = FilmMaker()
+    let muse = Muse()
     let viewer = Viewer()
     let away = AwayPlayer()
     private var pausedForViewer = false
@@ -61,6 +62,11 @@ import SwiftUI
         }
         show.isAllowed = { [weak self] a in self.map { $0.allows(a) && !$0.show.sessions.blocked.contains(a.localIdentifier) } ?? false }
         show.knownNames = { [people] in Array(Set(people.visiblePersons.compactMap(\.name))) }
+        show.facts = { [discover] in
+            let n = discover.numbers, year = n.first.map { Calendar.current.component(.year, from: $0) }
+            return [n.photos > 0 ? Fact(value: n.photos, label: "Bilder") : nil, n.placeCount > 2 ? Fact(value: n.placeCount, label: "Orte") : nil,
+                    n.tripCount > 1 ? Fact(value: n.tripCount, label: "Reisen") : nil, year.map { Fact(value: $0, label: "seit") }].compactMap { $0 }
+        }
         show.portraitPhotos = { [weak self] in await self?.portraitPhotos() }
         BackgroundWork.shared.nightJob = { [weak self] in await self?.begin(); await self?.index.finishOvernight() }
     }
@@ -88,6 +94,7 @@ import SwiftUI
         // Auch ein vorbereiteter Film darf die Person nicht mehr zeigen.
         away.check(); renewAway()
         await refreshDiscover()
+        muse.think(self)
     }
 
     func refreshDiscover() async {
@@ -156,7 +163,7 @@ import SwiftUI
         awayTask = Task {
             // Erst die Show in Ruhe anlaufen lassen.
             try? await Task.sleep(for: .seconds(25))
-            guard !Task.isCancelled, show.isActive, tv != nil, !ShowEngine.isLight, away.state != .playing else { return }
+            guard !Task.isCancelled, show.isActive, tv != nil, !ShowEngine.isStrained, away.state != .playing else { return }
             awayFor = s.id
             away.prepare(s.assets, title: s.title, insights: index.insights, minutes: 5, volume: show.settings.music == .off ? 0 : show.settings.volume, gentle: true)
         }
@@ -188,6 +195,9 @@ import SwiftUI
     /// - Parameter fresh: von vorne beginnen, statt an der letzten Stelle weiterzumachen.
     func play(_ source: ShowSource, title: String, fresh: Bool = false, program: Program? = nil) async {
         guard !isPreparing else { return }
+        // „ganz ruhig“ oder „eine halbe Stunde“ in der Beschreibung führt Regie.
+        let words: String? = switch source { case .search(let t): t; case .wish(let id): search.wish(id)?.text; default: nil }
+        let hint = words.map { SearchParser.parse($0, people: [], places: []) }, program = program ?? hint?.program
         // Eine Stimmung gilt für den laufenden Abend, nicht für die nächste Show.
         if let program { show.program = program } else if !show.isActive { show.program = nil }
         isPreparing = true
@@ -200,6 +210,7 @@ import SwiftUI
         let cover = found.assets.filter { $0.mediaType == .image }.max { (index.insights[$0.localIdentifier]?.score ?? 0) < (index.insights[$1.localIdentifier]?.score ?? 0) }
         away.stop()
         show.start(found.assets, clips: found.clips, session: session, cover: cover)
+        if let m = hint?.minutes, show.isActive { show.setTimer(minutes: m) }
         // Ein Film gehört immer zu genau einer Show.
         if awayShow?.id != "\(source)" { away.discard() }
         awayShow = ("\(source)", session.title, found.assets); renewAway()
@@ -242,6 +253,12 @@ import SwiftUI
     func find(_ text: String, wish: Wish? = nil, checks: Bool = false) async -> SearchService.Result {
         var r = await search.find(text, people: people, places: discover.places.filter { !$0.title.isEmpty }.compactMap { p in if case .place(let id) = p.source { (id, p.title) } else { nil } }, insights: index.insights, clips: index.clips, wish: wish, checks: checks)
         if !people.hidden.isEmpty { veil = await people.veil(); r.assets = r.assets.filter(allows) }
+        // „nur wir zwei“: Niemand sonst darf im Bild sein.
+        let named = Set(r.filter.people)
+        if r.filter.isPrivate, !named.isEmpty {
+            let who = await people.presence(), wanted = named.reduce(into: Set<String>()) { $0.formUnion(people.group($1)) }
+            r.assets = r.assets.filter { a in let on = who[a.localIdentifier] ?? []; return on.isSubset(of: wanted) && (faces(a) ?? (people.usesApplePeople ? 0 : 99)) <= max(on.count, named.count) }
+        }
         return r
     }
 

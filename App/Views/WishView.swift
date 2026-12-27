@@ -47,21 +47,22 @@ struct WishView: View {
                 Text("Alles bleibt auf deinem iPhone").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(action: search) { Label("Finden", systemImage: "sparkles").font(.headline).foregroundStyle(.black).padding(.horizontal, 6).frame(height: 30) }
-                    .buttonStyle(.glassProminent).disabled(text.trimmingCharacters(in: .whitespaces).count < 2 || model.search.stage != nil)
+                    .glassButton(prominent: true).disabled(text.trimmingCharacters(in: .whitespaces).count < 2 || model.search.stage != nil)
             }
         }
         .padding(20)
         .background {
             // Der Schein dreht sich nach der Uhr. Eine Endlos-Animation würde auch Größe und Lage des Feldes erfassen,
             // sobald es sich beim Öffnen, Tippen oder mit der Tastatur bewegt.
-            TimelineView(.animation(minimumInterval: 1 / 30)) { t in
+            // Bewegt wird er nur, während wirklich gesucht wird.
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: model.search.stage == nil && Look.shared.motion != .full)) { t in
                 RoundedRectangle(cornerRadius: 30, style: .continuous)
                     .fill(AngularGradient(colors: [Theme.gold, .pink, .purple, .blue, .teal, Theme.gold], center: .center, angle: .degrees(t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 12) * 30)))
                     .blur(radius: 22)
             }
             .opacity(model.search.stage == nil ? 0.35 : 0.75).allowsHitTesting(false)
         }
-        .glassEffect(.regular, in: .rect(cornerRadius: 30)).padding(.horizontal, 20)
+        .pane(in: .rect(cornerRadius: 30)).padding(.horizontal, 20)
         .animation(.smooth, value: model.search.stage)
     }
 
@@ -77,22 +78,44 @@ struct WishView: View {
 
     private var ideas: some View {
         let names = model.people.visiblePersons.compactMap(\.name).prefix(2)
-        let list = names.map { "\($0) lacht in die Kamera" } + ["Ich auf dem Fahrrad", "Abendessen im Freien mit Freunden", "Sonnenuntergang am Wasser", "Spaziergang im verschneiten Wald", "Ein Hund auf der Wiese", "Unterwegs mit dem Auto im Sommer"]
+        let list = names.map { "\($0) lacht in die Kamera" } + ["Ich und meine Mama im Sommer", "Meine Familie an Weihnachten, ganz ruhig", "Ich auf dem Fahrrad", "Abendessen im Freien mit Freunden", "Sonnenuntergang am Wasser", "Spaziergang im verschneiten Wald", "Ein Hund auf der Wiese", "Unterwegs mit dem Auto im Sommer"]
         return VStack(alignment: .leading, spacing: 14) {
             SectionTitle("Beschreib es einfach", "Wer, was, wo und wann. Wie du es auch jemandem erzählen würdest.")
-            Flow(spacing: 10) { ForEach(list, id: \.self) { s in Button { text = s; search() } label: { Text(s).font(.subheadline.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 10) }.buttonStyle(PressStyle()).glassEffect(.regular.interactive()) } }.padding(.horizontal, 20)
+            Flow(spacing: 10) { ForEach(list, id: \.self) { s in Button { text = s; search() } label: { Text(s).font(.subheadline.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 10) }.buttonStyle(PressStyle()).pane(touch: true) } }.padding(.horizontal, 20)
             if model.index.isWorking { Label("Erst \(Int(model.index.fraction * 100)) % deiner Bilder sind neu entdeckt. Die Sammlung wächst von selbst weiter.", systemImage: "hourglass").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20) }
         }
     }
 
     @ViewBuilder private func found(_ r: SearchService.Result) -> some View {
         if r.filter.needsMe { whoAreYou }
-        if !r.filter.terms.isEmpty {
-            Flow(spacing: 8) { ForEach(r.filter.terms, id: \.self) { t in Label(t.title, systemImage: t.symbol).font(.footnote.weight(.semibold)).foregroundStyle(.black).padding(.horizontal, 12).padding(.vertical, 7).background(Theme.gold, in: .capsule) } }.padding(.horizontal, 20)
+        if !r.filter.terms.isEmpty || !r.filter.slots.isEmpty || r.filter.program != nil { SlotSentence(filter: r.filter) }
+        if let slot = r.filter.slots.first {
+            SlotQuestion(slot: slot, answered: search).id(slot.key).transition(.opacity)
+        } else if r.filter.isEmpty {
+            if !r.filter.needsMe { vague(r) }
+        } else { hits(r) }
+    }
+
+    private func questions(_ r: SearchService.Result) -> [FollowUp] {
+        let d = model.discover
+        return FollowUp.next(for: r.filter, count: r.assets.count, in: .init(people: model.people.visiblePersons.compactMap(\.name), years: d.allYears, places: d.places.map { $0.title.components(separatedBy: ",")[0] }.filter { !$0.isEmpty }, topics: d.topics.compactMap { if case .topic(let t) = $0.source { t } else { nil } }))
+    }
+
+    private func pick(_ a: FollowUp.Answer) { text = FollowUp.add(a, to: text); search() }
+
+    /// Zu ungenau, um etwas auszusuchen: lieber nachfragen als raten.
+    private func vague(_ r: SearchService.Result) -> some View {
+        VStack(alignment: .leading, spacing: 22) {
+            SectionTitle("Erzähl mir noch ein bisschen", "Damit ich genau die richtigen Bilder finde. Ein Tipp genügt.")
+            FollowUps(questions: questions(r), pick: pick)
+            Button { let p = r.filter.program, m = r.filter.minutes; dismiss(); Task { await model.play(.all, title: "Alle Momente", program: p); if let m { model.show.setTimer(minutes: m) } } } label: { Label("Egal, zeig mir alles", systemImage: "dice.fill").font(.headline).frame(height: 32).padding(.horizontal, 6) }.glassButton().padding(.horizontal, 20)
         }
+    }
+
+    @ViewBuilder private func hits(_ r: SearchService.Result) -> some View {
         if r.assets.isEmpty {
             ContentUnavailableView("Dazu habe ich nichts gefunden", systemImage: "photo.on.rectangle.angled", description: Text(model.index.isWorking ? "Deine Bilder werden gerade noch entdeckt. Merk dir die Beschreibung, dann füllt sie sich von selbst." : "Versuche es mit anderen Worten oder lass etwas weg."))
-            if model.index.isWorking, let w = wish { Button("Beschreibung merken") { model.search.keep(w); dismiss() }.buttonStyle(.glass).frame(maxWidth: .infinity) }
+            if model.index.isWorking, let w = wish { Button("Beschreibung merken") { model.search.keep(w); dismiss() }.glassButton().frame(maxWidth: .infinity) }
         } else if r.isUnsure {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Meinst du vielleicht das?").font(.system(.title3, design: .serif, weight: .semibold))
@@ -102,11 +125,13 @@ struct WishView: View {
             PhotoGrid(assets: Array(r.assets.reversed()), judge: judge) { opened = Opened(id: $0.localIdentifier) }
         } else {
             HStack(spacing: 12) {
-                Button { play() } label: { Label("Abspielen", systemImage: model.tv == nil ? "play.fill" : "play.tv.fill").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 36) }.buttonStyle(.glassProminent).disabled(model.isPreparing)
+                Button { play() } label: { Label("Abspielen", systemImage: model.tv == nil ? "play.fill" : "play.tv.fill").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 36) }.glassButton(prominent: true).disabled(model.isPreparing)
                 let kept = wish.map { w in model.search.wishes.contains { $0.id == w.id } } ?? false
-                Button { if let w = wish { withAnimation(.bouncy) { kept ? model.search.remove(w) : model.search.keep(w) } } } label: { Label(kept ? "Gemerkt" : "Merken", systemImage: kept ? "bookmark.fill" : "bookmark").contentTransition(.symbolEffect(.replace)).frame(height: 36).padding(.horizontal, 6) }.buttonStyle(.glass)
+                Button { if let w = wish { withAnimation(.bouncy) { kept ? model.search.remove(w) : model.search.keep(w) } } } label: { Label(kept ? "Gemerkt" : "Merken", systemImage: kept ? "bookmark.fill" : "bookmark").contentTransition(.symbolEffect(.replace)).frame(height: 36).padding(.horizontal, 6) }.glassButton()
             }
             .padding(.horizontal, 20)
+            let more = questions(r)
+            if !more.isEmpty { SectionTitle("Darf es genauer sein?", "\(r.assets.count.formatted()) Bilder passen. Damit wird die Show persönlicher."); FollowUps(questions: more, pick: pick) }
             Text("\(r.assets.count.formatted()) \(r.assets.count == 1 ? "Bild" : "Bilder"). Halte ein Bild gedrückt, um zu sagen, ob es passt. So lernt die Sammlung zum Beispiel, wie dein eigener Roller aussieht.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20)
             PhotoGrid(assets: Array(r.assets.reversed()), judge: judge) { opened = Opened(id: $0.localIdentifier) }
         }
@@ -244,7 +269,7 @@ struct FaceView: View {
                 if isBlocked { model.show.sessions.unblock([asset.localIdentifier]) } else { model.show.sessions.block([asset.localIdentifier]); model.show.purge() }
             } label: { Label(isBlocked ? "Bild wieder zeigen" : "Bild nie zeigen", systemImage: isBlocked ? "eye" : "eye.slash").font(.subheadline.weight(.medium)).frame(height: 28) }
         }
-        .buttonStyle(.glass)
+        .glassButton()
     }
 
     private var chips: some View {
@@ -305,17 +330,17 @@ struct AwayView: View {
                 if case .failed(let m) = away.state { Text(m).font(.footnote).foregroundStyle(.orange) }
                 Picker("Länge", selection: $minutes) { ForEach([5, 10, 20], id: \.self) { Text("\($0) Min.").tag($0) } }.pickerStyle(.segmented)
                 Button { away.prepare(assets, title: title, insights: model.index.insights, minutes: minutes, volume: model.show.settings.music == .off ? 0 : model.show.settings.volume, gentle: model.show.isActive) } label: { Label("Vorbereiten", systemImage: "wand.and.sparkles").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 34) }
-                    .buttonStyle(.glassProminent).disabled(assets.isEmpty)
+                    .glassButton(prominent: true).disabled(assets.isEmpty)
             case .preparing(let p):
                 ProgressView(value: p) { Text("Show wird vorbereitet …") } currentValueLabel: { Text("\(Int(p * 100)) %").monospacedDigit() }.tint(Theme.gold)
                 Text("Lass die App so lange geöffnet.").font(.footnote).foregroundStyle(.secondary)
-                Button("Abbrechen") { away.discard() }.buttonStyle(.glass)
+                Button("Abbrechen") { away.discard() }.glassButton()
             case .ready, .playing:
                 HStack(spacing: 14) {
-                    if away.state == .ready { Button { if model.show.isActive, !model.show.isPaused { model.show.togglePause() }; away.play() } label: { Label("Starten", systemImage: "play.fill").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 34) }.buttonStyle(.glassProminent) }
+                    if away.state == .ready { Button { if model.show.isActive, !model.show.isPaused { model.show.togglePause() }; away.play() } label: { Label("Starten", systemImage: "play.fill").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 34) }.glassButton(prominent: true) }
                     else {
-                        Button { away.toggle() } label: { Label(away.isPaused ? "Weiter" : "Pause", systemImage: away.isPaused ? "play.fill" : "pause.fill").frame(maxWidth: .infinity).frame(height: 34) }.buttonStyle(.glass)
-                        Button { away.stop() } label: { Image(systemName: "stop.fill").frame(width: 28, height: 34) }.buttonStyle(.glass).accessibilityLabel("Beenden")
+                        Button { away.toggle() } label: { Label(away.isPaused ? "Weiter" : "Pause", systemImage: away.isPaused ? "play.fill" : "pause.fill").frame(maxWidth: .infinity).frame(height: 34) }.glassButton()
+                        Button { away.stop() } label: { Image(systemName: "stop.fill").frame(width: 28, height: 34) }.glassButton().accessibilityLabel("Beenden")
                     }
                     RouteButton().frame(width: 44, height: 44).accessibilityLabel("Fernseher wählen")
                 }
@@ -323,6 +348,6 @@ struct AwayView: View {
                 Label(away.isOnTV ? "Läuft auf dem Fernseher. Du kannst die App jetzt verlassen." : "Tippe auf das AirPlay-Symbol und wähle deinen Fernseher.", systemImage: away.isOnTV ? "checkmark.circle.fill" : "airplay.video").font(.footnote).foregroundStyle(away.isOnTV ? Theme.gold : .secondary)
             }
         }
-        .padding(18).glassEffect(.regular, in: .rect(cornerRadius: 24)).animation(.smooth, value: away.state)
+        .padding(18).pane(in: .rect(cornerRadius: 24)).animation(.smooth, value: away.state)
     }
 }

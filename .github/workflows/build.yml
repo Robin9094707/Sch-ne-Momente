@@ -10,7 +10,7 @@ jobs:
   ipa:
     name: IPA und Prüfung
     runs-on: xcode-27
-    timeout-minutes: 70
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4

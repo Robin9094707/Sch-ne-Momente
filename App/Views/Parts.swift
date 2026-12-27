@@ -1,6 +1,19 @@
 import Photos
 import SwiftUI
 
+/// Fertig geladene kleine Bilder. iOS leert ihn von selbst, wenn der Speicher knapp wird.
+@MainActor enum Thumbs {
+    private static let cache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.totalCostLimit = 140 << 20; return c }()
+    private static func key(_ a: PHAsset, _ pixel: CGFloat) -> NSString { "\(a.localIdentifier)|\(Int(pixel))|\(a.modificationDate?.timeIntervalSince1970 ?? 0)" as NSString }
+    static func known(_ a: PHAsset, _ pixel: CGFloat) -> UIImage? { cache.object(forKey: key(a, pixel)) }
+    static func load(_ a: PHAsset, _ pixel: CGFloat) async -> UIImage? {
+        if let hit = known(a, pixel) { return hit }
+        guard let r = await ImageLoader.shared.load(a, maxPixel: pixel) else { return nil }
+        if r.isFull { cache.setObject(r.image, forKey: key(a, pixel), cost: Int(r.image.size.width * r.image.scale * r.image.size.height * r.image.scale * 4)) }
+        return r.image
+    }
+}
+
 /// Ein Mediathekbild in passender Größe, auf das wichtigste Motiv ausgerichtet.
 struct AssetImage: View {
     let asset: PHAsset?
@@ -17,8 +30,12 @@ struct AssetImage: View {
         }
         .clipped()
         .task(id: asset?.localIdentifier) {
-            guard let asset, item?.id != asset.localIdentifier, let r = await ImageLoader.shared.load(asset, maxPixel: pixel) else { return }
-            withAnimation(.smooth(duration: 0.5)) { item = SlideItem(asset: asset, image: r.image, focus: model.index.insights[asset.localIdentifier]?.focus, faces: model.index.insights[asset.localIdentifier]?.boxes ?? []) }
+            guard let asset, item?.id != asset.localIdentifier else { return }
+            let wasKnown = Thumbs.known(asset, pixel) != nil
+            guard let image = await Thumbs.load(asset, pixel), !Task.isCancelled else { return }
+            let insight = model.index.insights[asset.localIdentifier], fresh = SlideItem(asset: asset, image: image, focus: insight?.focus, faces: insight?.boxes ?? [])
+            // Schon bekannte Bilder stehen beim Zurückscrollen sofort da.
+            if wasKnown { item = fresh } else { withAnimation(.smooth(duration: 0.5)) { item = fresh } }
         }
     }
 }
@@ -27,8 +44,10 @@ struct AssetImage: View {
 struct HeroCarousel: View {
     let assets: [PHAsset]
     var pixel: CGFloat = 1400
+    var isTV = false
     @State private var i = 0
     @State private var zoomed = false
+    @State private var isSeen = true
 
     var body: some View {
         ZStack {
@@ -39,8 +58,11 @@ struct HeroCarousel: View {
         }
         .animation(.smooth(duration: 1.6), value: i)
         .clipped()
-        .task(id: assets.count) {
-            withAnimation(.easeInOut(duration: 14).repeatForever(autoreverses: true)) { zoomed = true }
+        .onScrollVisibilityChange(threshold: 0.05) { isSeen = $0 }
+        .task(id: "\(assets.count) \(isSeen)") {
+            // Außer Sicht ruht alles.
+            guard isSeen else { return }
+            if Look.shared.motion == .full || isTV && Look.shared.motion == .balanced { withAnimation(.easeInOut(duration: 14).repeatForever(autoreverses: true)) { zoomed = true } }
             while !Task.isCancelled, assets.count > 1 { try? await Task.sleep(for: .seconds(7)); if !Task.isCancelled { i += 1 } }
         }
     }

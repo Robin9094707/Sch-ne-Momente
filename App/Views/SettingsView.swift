@@ -5,19 +5,21 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     var isSheet = false
+    /// Nur für Bildschirmfotos im CI.
+    @State private var page: String?
 
     var body: some View {
         NavigationStack {
             Form {
                 if !isSheet { Section { IndexStatus() } }
                 Section {
-                    link("Aussehen", "paintpalette.fill", .teal) { LookSettings() }
+                    link("Aussehen und Glas", "paintpalette.fill", .teal) { LookSettings() }
                     link("Fernseher", "tv.fill", .cyan) { TVSettings() }
                     link("Collagen", "rectangle.3.group", .orange) { CollageSettings() }
                     link("Übergänge und Effekte", "wand.and.sparkles", .purple) { EffectSettings() }
                     link("Infos und Orte", "mappin.and.ellipse", .green) { InfoSettings() }
                     link("Videos", "video.fill", .red) { VideoSettings() }
-                    link("KI-Texte", "text.quote", .blue) { AISettings() }
+                    link("Schlaue Helfer", "sparkles", .blue) { AISettings() }
                     link("Musik", "music.note", .pink) { MusicSettings() }
                 }
                 Section {
@@ -29,6 +31,10 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden).background { AmbientBackground() }
             .navigationTitle("Einstellungen").navigationBarTitleDisplayMode(isSheet ? .inline : .large)
             .toolbar { if isSheet { Button("Fertig", systemImage: "checkmark") { dismiss() } } }
+            #if DEBUG
+            .navigationDestination(item: $page) { p in if p == "fernseher" { TVSettings() } else { LookSettings() } }
+            .task { if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-seite") { try? await Task.sleep(for: .seconds(2)); page = ProcessInfo.processInfo.arguments[i + 1] } }
+            #endif
         }
         .preferredColorScheme(.dark)
     }
@@ -107,6 +113,17 @@ private struct LookSettings: View {
     var body: some View {
         @Bindable var show = model.show
         Form {
+            Section {
+                GlassSample()
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("Stärke", value: GlassLook.title(show.settings.glass))
+                    Slider(value: $show.settings.glass, in: 0...1, step: 0.05) { Text("Glasstärke") } minimumValueLabel: { Image(systemName: "square.fill") } maximumValueLabel: { Image(systemName: "drop.fill") }
+                    HStack { ForEach([("Aus", 0.0), ("Zart", 0.2), ("Wie iOS", 0.5), ("Klar", 0.7), ("Kristall", 1.0)], id: \.0) { name, x in Button(name) { withAnimation(.smooth) { show.settings.glass = x } }.font(.caption.weight(.medium)).frame(maxWidth: .infinity) } }.buttonStyle(.borderless)
+                }
+            } header: { Text("Liquid Glass") } footer: { Text("Gilt sofort für alle Knöpfe, Karten und Tafeln der App. Ganz aus läuft sie am sparsamsten. Die Leisten am Rand gehören iOS und folgen den Bedienungshilfen.") }
+            Section { Picker("Bewegung", selection: $show.settings.motion) { ForEach(Motion.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented) } header: { Text("Leistung") } footer: {
+                Text(show.settings.motion == .calm ? "Ruhige Hintergründe, einfache Übergänge, wenig Akku." : show.settings.motion == .balanced ? "Volle Show, aber die App selbst ruht, wenn du nichts tust." : "Alles bewegt sich, auch die Hintergründe der App. Braucht am meisten Akku.")
+            }
             Section("Farbwelt") {
                 ForEach(ColorWorld.allCases) { w in
                     Button { withAnimation(.smooth) { show.settings.world = w } } label: {
@@ -129,20 +146,94 @@ private struct LookSettings: View {
     }
 }
 
+/// Zeigt die gewählte Glasstärke über einem eigenen Bild.
+private struct GlassSample: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        ZStack {
+            HeroCarousel(assets: Array(model.discover.hero.prefix(1)), pixel: 900)
+            if model.discover.hero.isEmpty { LinearGradient(colors: [.orange, .pink, .purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing) }
+            HStack(spacing: 14) {
+                Label("Sommer am Meer", systemImage: "sparkles").font(.subheadline.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 12).pane()
+                Image(systemName: "heart.fill").padding(13).pane(in: .circle)
+            }
+            .foregroundStyle(.white)
+        }
+        .frame(height: 150).clipShape(.rect(cornerRadius: 18, style: .continuous)).listRowInsets(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)).accessibilityHidden(true)
+    }
+}
+
+/// Der Fernseher im Kleinen, mit allem, was gerade eingestellt ist.
+private struct ScreenSample: View {
+    @Environment(AppModel.self) private var model
+    @State private var slide: Slide?
+    var body: some View {
+        let s = model.show.settings, size = CGSize(width: 1920, height: 1080)
+        GeometryReader { g in
+            ZStack {
+                if let slide { SlideView(slide: slide, size: size, settings: tuned(s), isStill: true) } else { AmbientBackground() }
+                ScreenOverlay(settings: s, size: size, isPreview: true, sampleTrack: s.tvTrack ? "Goldene Stunde" : "")
+                if let a = s.tvAlways.first { AtmosphereView(kind: a, seed: 7) }
+                if s.tvBrightness < 1 { Color.black.opacity(1 - s.tvBrightness) }
+            }
+            .modifier(Framed(frame: s.tvFrame, margin: s.tvMargin, light: slide?.backdrop, tone: slide?.tone ?? Tone()))
+            .frame(width: size.width, height: size.height).clipped().scaleEffect(g.size.width / size.width, anchor: .topLeading).frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+        }
+        .aspectRatio(16 / 9, contentMode: .fit).clipShape(.rect(cornerRadius: 16, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 2) }
+        .listRowInsets(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10))
+        .accessibilityElement().accessibilityLabel("Vorschau des Fernsehbilds")
+        .task(id: model.discover.hero.first?.localIdentifier) {
+            guard let a = model.discover.hero.first(where: { $0.pixelWidth > $0.pixelHeight }) ?? model.discover.hero.first, let r = await ImageLoader.shared.load(a, maxPixel: 1100) else { return }
+            let i = model.index.insights[a.localIdentifier], date = a.creationDate.map { ShowEngine.describe([$0]) } ?? ""
+            slide = Slide(content: .photos(.hero), items: [SlideItem(asset: a, image: r.image, focus: i?.focus, faces: i?.boxes ?? [])], backdrop: await PhotoAnalyzer.backdrop(r.image), tone: i?.tone ?? Tone(), date: a.creationDate,
+                          info: SlideInfo(title: a.location.flatMap { Places.shared.known($0.coordinate) } ?? "Ein schöner Moment", subtitle: date))
+        }
+    }
+    private func tuned(_ s: ShowSettings) -> ShowSettings { var t = s; t.textSize = s.tvTextSize; return t }
+}
+
 private struct TVSettings: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var show = model.show
         Form {
-            Section {
+            Section { ScreenSample() } footer: { if show.program != nil { Text("Gerade läuft eine Stimmung des Abends. Sie bestimmt Tempo und Übergänge, diese Seite das Bild drumherum.") } }
+            Section("Bild") {
+                Choose("Rahmen", $show.settings.tvFrame)
+                Picker("Den ganzen Abend", selection: Binding(get: { show.settings.tvAlways.first }, set: { show.settings.tvAlways = $0.map { [$0] } ?? [] })) {
+                    Text("Nichts Zusätzliches").tag(Atmosphere?.none)
+                    ForEach(Atmosphere.allCases) { Text($0.title).tag(Atmosphere?.some($0)) }
+                }
+                VStack(alignment: .leading) {
+                    LabeledContent("Helligkeit", value: show.settings.tvBrightness.formatted(.percent.precision(.fractionLength(0))))
+                    Slider(value: $show.settings.tvBrightness, in: 0.4...1, step: 0.05) { Text("Helligkeit") }
+                }
+                Choose("Abendlicht", $show.settings.evening)
+            }
+            Section("Einblendungen") {
+                Choose("Uhr", $show.settings.tvClock)
+                if show.settings.tvClock != .off { Toggle("Mit Datum", isOn: $show.settings.tvDate) }
+                Toggle("Neuer Musiktitel", isOn: $show.settings.tvTrack)
+                Toggle("Feine Fortschrittslinie", isOn: $show.settings.tvProgress)
+            }
+            Section("Texte") {
+                Choose("Schrift", $show.settings.tvFont)
+                Choose("Platz", $show.settings.tvSide)
+                Choose("Hintergrund", $show.settings.tvBack)
                 Choose("Schriftgröße", $show.settings.tvTextSize)
+            }
+            Section {
+                Choose("Ruhebild", $show.settings.tvIdle)
+                TextField("Begrüßung, zum Beispiel für Gäste", text: $show.settings.tvMessage)
+            } header: { Text("Wenn keine Show läuft") } footer: { Text("Deine Begrüßung steht groß auf dem Fernseher, bis du eine Show startest.") }
+            Section {
                 VStack(alignment: .leading) {
                     LabeledContent("Rand", value: show.settings.tvMargin.formatted(.percent.precision(.fractionLength(0...1))))
                     Slider(value: $show.settings.tvMargin, in: 0...0.06, step: 0.005) { Text("Rand") }
                 }
             } footer: { Text("Schneidet dein Fernseher etwas vom Bild ab, erhöhe den Rand.") }
             Section { Toggle("Weiterlaufen, wenn ich die App verlasse", isOn: $show.settings.keepPlaying) } footer: { Text("Während der Show entsteht nebenher ein Film mit Musik. Verlässt du die App, übernimmt er auf dem Fernseher. Kommst du zurück, geht die Show weiter. In jeder Sammlung kannst du das mit dem AirPlay-Knopf auch selbst starten.") }
-            Section { Choose("Abendlicht", $show.settings.evening) } footer: { Text("Wärmere Farben und weniger Helligkeit, angenehm im dunklen Zimmer.") }
             Section("Mit dem iPhone in der Hand") {
                 Label("Zieh die Vorschau mit zwei Fingern auf, dann wächst das Bild auch auf dem Fernseher.", systemImage: "arrow.up.left.and.arrow.down.right")
                 Label("Schick Herzen und Konfetti auf den Fernseher.", systemImage: "heart.fill")
@@ -205,14 +296,15 @@ private struct EffectSettings: View {
                 Choose("Häufigkeit", $show.settings.effectFrequency)
                 if show.settings.effectFrequency != .off { Several(set: $show.settings.effects) }
             } header: { Text("Fotoeffekte") } footer: { Text("Deine Originale bleiben unverändert.") }
-            Section("Bewegung") {
-                Choose("Licht, Staub und Filmkorn", $show.settings.atmosphere)
+            Section("Tiefe und Bewegung") {
+                Choose("Stimmung über den Bildern", $show.settings.atmosphere)
                 Toggle("Tiefeneffekt", isOn: $show.settings.depth)
                 VStack(alignment: .leading) {
                     LabeledContent("Sanfter Zoom", value: show.settings.zoom.formatted(.percent.precision(.fractionLength(0))))
                     Slider(value: $show.settings.zoom, in: 0...2, step: 0.25) { Text("Sanfter Zoom") }
                 }
             }
+            if show.settings.atmosphere != .off { Section("Welche Stimmungen") { Several(set: $show.settings.atmospheres) } }
         }
     }
 }
@@ -226,7 +318,7 @@ private struct InfoSettings: View {
                 Choose("Bildinfos", $show.settings.info)
                 Choose("Schriftgröße", $show.settings.textSize)
                 Toggle("Kameradaten", isOn: $show.settings.showCamera)
-                Toggle("Uhrzeit einblenden", isOn: $show.settings.showClock)
+                Toggle("Uhrzeit auf dem iPhone", isOn: $show.settings.showClock)
             }
             Section {
                 Toggle("Ortsnamen", isOn: $show.settings.showPlaces)
@@ -267,6 +359,18 @@ private struct AISettings: View {
     var body: some View {
         @Bindable var show = model.show
         Form {
+            Section {
+                Toggle("Jeden Tag neue Ideen", isOn: $show.settings.ideas).onChange(of: show.settings.ideas) { model.muse.think(model) }
+                if show.settings.ideas { LabeledContent("Gerade", value: model.muse.isThinking ? "Denkt nach" : model.muse.ideas.isEmpty ? "Wartet auf Bilder" : "\(model.muse.ideas.count) Ideen für heute") }
+            } footer: { Text("Während du die App nutzt, verbindet sie Menschen, Orte und Zeiten zu neuen Shows. Alles geschieht auf deinem iPhone.") }
+            if !model.people.relations.isEmpty {
+                Section {
+                    ForEach(model.people.relations.keys.sorted(), id: \.self) { key in
+                        LabeledContent(Relation.title(key) ?? String(key.dropFirst(5)).capitalized, value: (model.people.relations[key] ?? []).map { model.people.person($0)?.name ?? "Ohne Namen" }.joined(separator: ", "))
+                            .swipeActions { Button("Vergessen", role: .destructive) { model.people.relate(key, to: []) } }
+                    }
+                } header: { Text("Das habe ich mir gemerkt") } footer: { Text("Wische nach links, um etwas zu vergessen. Dann frage ich beim nächsten Mal neu.") }
+            }
             Section {
                 Choose("Texte schreiben mit", $show.settings.ai)
                 if show.settings.ai == .apple { LabeledContent("Status", value: CaptionService.appleStatus) }
