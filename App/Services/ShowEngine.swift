@@ -5,8 +5,8 @@ import SwiftUI
 /// auch ohne Internet: Dann entsteht sofort eine neue Collage aus bereits geladenen Bildern.
 @MainActor @Observable final class ShowEngine {
     private(set) var current: Slide?
-    /// Liegt noch unter der neuen Folie, bis deren Übergang fertig ist.
-    private(set) var outgoing: Slide?
+    /// Liegen noch unter der neuen Folie, bis deren Übergang fertig ist. Mehrere, falls schnell weitergewischt wird.
+    private(set) var outgoing: [Slide] = []
     private(set) var isActive = false
     private(set) var isPaused = false
     private(set) var problem: String?
@@ -19,8 +19,8 @@ import SwiftUI
             guard settings != oldValue else { return }
             settings.save()
             music.apply(live)
-            guard isActive else { return }
             Look.shared.world = settings.world
+            guard isActive else { return }
             if settings.photosPerCollage != oldValue.photosPerCollage || settings.styles != oldValue.styles || settings.effects != oldValue.effects || settings.effectFrequency != oldValue.effectFrequency { discardStock() }
             if settings.order != oldValue.order || settings.fromYear != oldValue.fromYear || settings.toYear != oldValue.toYear || settings.videos != oldValue.videos { Task { await arrange(); discardStock() } }
         }
@@ -43,7 +43,7 @@ import SwiftUI
 
     struct Lens: Equatable { var scale: CGFloat = 1; var anchor = UnitPoint.center }
     /// Ausschnitt, den die Fernbedienung auf dem Fernseher vergrößert.
-    var lens = Lens() { didSet { if lens.scale > 1.05, oldValue.scale <= 1.05 { heldFor = Date.now.timeIntervalSince(slideStarted) } else if lens.scale <= 1.05, oldValue.scale > 1.05 { slideStarted = Date.now - heldFor } } }
+    var lens = Lens() { didSet { guard !isPaused else { return }; if lens.scale > 1.05, oldValue.scale <= 1.05 { heldFor = Date.now.timeIntervalSince(slideStarted) } else if lens.scale <= 1.05, oldValue.scale > 1.05 { slideStarted = Date.now - heldFor } } }
     struct Reaction: Identifiable { let id = UUID(); let symbol: String; let x = Double.random(in: 0.12...0.88); let start = Date.now }
     private(set) var reactions: [Reaction] = []
     private(set) var score = (right: 0, total: 0)
@@ -117,7 +117,7 @@ import SwiftUI
         tasks.forEach { $0.cancel() }
         tasks = []; ready = []; upcoming = nil; history = []; pool = []; moments = []; queued = []; reserve = []; generation += 1
         isActive = false; endsAt = nil; isCatchingUp = false
-        current = nil; outgoing = nil; session = nil; lens = Lens(); reactions = []
+        current = nil; outgoing = []; session = nil; lens = Lens(); reactions = []
         captions.cancel()
         if !keepsMusic { music.stop() }
     }
@@ -166,7 +166,7 @@ import SwiftUI
 
     func togglePause() {
         isPaused.toggle()
-        if isPaused { heldFor = Date.now.timeIntervalSince(slideStarted) } else { slideStarted = Date.now - heldFor }
+        if isPaused { if lens.scale <= 1.05 { heldFor = Date.now.timeIntervalSince(slideStarted) } } else { slideStarted = Date.now - heldFor }
         music.setPaused(isPaused)
     }
 
@@ -279,7 +279,7 @@ import SwiftUI
                 if case .quiz = slide.content, !slide.isRevealed, left < 5 { withAnimation(.bouncy) { slide.isRevealed = true } }
                 if !isPaused, lens.scale <= 1.05, left <= 0 { advance() }
                 // Die nächste Folie rechtzeitig unter der laufenden aufbauen.
-                else if upcoming == nil, outgoing == nil, left < 6, let next = ready.first { prepare(next); upcoming = next }
+                else if upcoming == nil, outgoing.isEmpty, left < 6, let next = ready.first { prepare(next); upcoming = next }
             } else if !ready.isEmpty { show(ready.removeFirst()) }
             try? await Task.sleep(for: .milliseconds(100))
         }
@@ -315,9 +315,9 @@ import SwiftUI
         if case .title(let t) = slide.content, t.isOpening {} else { history.append(slide) }
         if history.count > 5 { history.removeFirst() }
         reserve = (reserve + slide.items.filter { i in !reserve.contains { $0.id == i.id } }).suffix(8)
-        outgoing = current?.id == slide.id ? nil : current
+        outgoing = (outgoing + [current].compactMap { $0 }).filter { $0.id != slide.id }.suffix(3)
         current = slide
-        Task { try? await Task.sleep(for: .seconds(slide.transition.duration + 0.8)); if current?.id == slide.id { outgoing = nil } }
+        Task { try? await Task.sleep(for: .seconds(slide.transition.duration + 0.8)); if current?.id == slide.id { outgoing = [] } }
         music.follow(slide.mood)
         if case .clip(let c) = slide.content, !c.loops { music.duck(live.clipSound) } else { music.duck(false) }
         NowPlaying.shared.update(title: slide.label.text, show: session?.title ?? "", image: slide.items.first?.image)
@@ -626,7 +626,7 @@ extension ShowEngine {
     /// Rendert jeden Stil in Fernsehauflösung – zur Sichtprüfung im CI.
     func renderSamples(_ assets: [PHAsset], to folder: URL) async {
         pool = assets; isActive = true
-        settings.order = .random
+        settings.order = .random; settings.specialFrequency = .off
         var log: [String] = []
         for style in CollageStyle.allCases {
             settings.styles = [style]

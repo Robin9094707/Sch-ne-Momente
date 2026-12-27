@@ -169,7 +169,7 @@ private struct CollageSettings: View {
                 year("Bis Jahr", $show.settings.toYear)
             } header: { Text("Auswahl") }
             Section("Besondere Folien") {
-                Toggle("Vorspann und Zwischentitel", isOn: $show.settings.titles)
+                Toggle("Zwischentitel bei neuem Jahr oder Ort", isOn: $show.settings.titles)
                 Choose("Extras", $show.settings.specialFrequency)
                 if show.settings.specialFrequency != .off { Several(set: $show.settings.specials) }
             }

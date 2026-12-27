@@ -40,7 +40,7 @@ struct StageView: View {
     /// Die Vorschau auf dem iPhone baut nichts vorab auf, das schont den Akku.
     private var layers: [Slide] {
         var seen: Set<UUID> = []
-        return [show.outgoing, show.current, role == .preview ? nil : show.upcoming].compactMap { $0 }.filter { seen.insert($0.id).inserted }
+        return (show.outgoing + [show.current, role == .preview ? nil : show.upcoming].compactMap { $0 }).filter { seen.insert($0.id).inserted }
     }
 }
 
