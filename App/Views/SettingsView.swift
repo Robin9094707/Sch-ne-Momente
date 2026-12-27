@@ -256,7 +256,7 @@ private struct PictureSettings: View {
                     ForEach(Realness.allCases) { r in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(r.title)
-                            if !o.known.isEmpty { Text("\(o.count(r).formatted()) Bilder und Filme").font(.caption).foregroundStyle(.secondary) }
+                            if !o.known.isEmpty { Text(o.count(r) == 1 ? "1 Aufnahme" : "\(o.count(r).formatted()) Aufnahmen").font(.caption).foregroundStyle(.secondary) }
                         }
                         .tag(r)
                     }

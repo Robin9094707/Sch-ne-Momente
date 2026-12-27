@@ -14,7 +14,7 @@ enum Likeness {
     /// Kurz hintereinander aufgenommen genügt große Ähnlichkeit, sonst muss es praktisch dasselbe Bild sein.
     static func isTwin(_ a: [Float], _ b: [Float], apart: TimeInterval) -> Bool {
         let s = cosine(a, b)
-        return s > 0.975 || (s > 0.93 && abs(apart) < 600)
+        return s > 0.985 || (s > 0.93 && abs(apart) < 600)
     }
 
     /// Alle Bilder, die nur eine schwächere Fassung eines anderen sind. Verglichen wird innerhalb von zehn Minuten.

@@ -10,6 +10,8 @@ import SwiftUI
     private(set) var done = 0
     private(set) var total = 0
     private(set) var isChecking = false
+    /// Aufnahmen, zu denen die Mediathek nicht geantwortet hat.
+    private(set) var stuck: [String] = []
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored private var hasLoaded = false
 
@@ -22,38 +24,57 @@ import SwiftUI
     var screens: Set<String> { Set(known.filter { $0.value == .screen }.keys) }
     /// Alles, was bei dieser Einstellung vorkommen darf, `nil` = keine Einschränkung.
     func real(_ r: Realness) -> Set<String>? { r == .all ? nil : Set(known.filter { $0.value.fits(r) }.keys) }
-    func count(_ r: Realness) -> Int { known.values.count { $0.fits(r) } }
+    func count(_ r: Realness) -> Int { r == .all ? max(total, known.count) - known.values.count { $0 == .screen } : known.values.count { $0.fits(r) } }
 
     func check() {
         guard hasLoaded, !isChecking else { return }
         isChecking = true
-        Task(priority: .utility) {
+        Task {
             defer { isChecking = false }
             let old = Set(known.keys), all = await PhotoLibrary.everything(), open = all.filter { !old.contains($0.localIdentifier) }
-            total = all.count; done = all.count - open.count
+            total = all.count; done = all.count - open.count; stuck = []
             guard !open.isEmpty else { return }
             var start = 0, told = 0
             while start < open.count {
-                let part = Array(open[start..<min(start + 100, open.count)])
-                let found = await Task.detached(priority: .utility) { () -> [Entry] in
-                    var out: [Entry] = []
-                    for a in part { out.append(Entry(id: a.localIdentifier, kind: await Self.origin(a))) }
-                    try? Self.log.append(out)
-                    return out
-                }.value
-                for e in found { known[e.id] = e.kind }
+                let part = Array(open[start..<min(start + 24, open.count)])
+                let found = await withTaskGroup(of: (String, PhotoOrigin?).self) { group in
+                    for a in part { group.addTask { (a.localIdentifier, await Self.origin(a)) } }
+                    return await group.reduce(into: [(String, PhotoOrigin?)]()) { $0.append($1) }
+                }
+                let entries = found.compactMap { id, kind in kind.map { Entry(id: id, kind: $0) } }
+                try? Self.log.append(entries)
+                for e in entries { known[e.id] = e.kind }
+                // Wer nicht antwortet, hält die übrigen nicht auf und wird beim nächsten Start erneut gefragt.
+                stuck += found.filter { $0.1 == nil }.map(\.0)
                 start += part.count; done += part.count
                 // Nicht nach jedem Häppchen alles neu ordnen, das kostet bei großen Mediatheken Zeit.
-                if start >= 400, start >= told * 3 { told = start; onChange?() }
+                if start >= 240, start >= told * 3 { told = start; onChange?() }
             }
             onChange?()
         }
     }
 
-    nonisolated private static func origin(_ a: PHAsset) async -> PhotoOrigin {
-        let s = a.mediaSubtypes
-        var c = PhotoOrigin.Clues(isSpecial: !s.intersection([.photoLive, .photoDepthEffect, .photoPanorama, .videoHighFrameRate, .videoTimelapse, .videoCinematic]).isEmpty, isVideo: a.mediaType == .video, width: a.pixelWidth, height: a.pixelHeight, hasPlace: a.location != nil)
-        c.name = PHAssetResource.assetResources(for: a).first { [.photo, .video].contains($0.type) }?.originalFilename ?? ""
+    /// Fragen an die Mediathek blockieren ihren Thread, deshalb laufen sie auf einer eigenen Warteschlange.
+    nonisolated private static let queue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 3; q.qualityOfService = .userInitiated; return q }()
+
+    nonisolated private static func clues(_ a: PHAsset) async -> PhotoOrigin.Clues? {
+        await withCheckedContinuation { (c: CheckedContinuation<PhotoOrigin.Clues?, Never>) in
+            let once = Once(c)
+            queue.addOperation {
+                guard once.isOpen else { return }
+                let special: PHAssetMediaSubtype = [.photoLive, .photoDepthEffect, .photoPanorama, .videoHighFrameRate, .videoTimelapse, .videoCinematic]
+                var out = PhotoOrigin.Clues()
+                out.isSpecial = !a.mediaSubtypes.intersection(special).isEmpty
+                out.isVideo = a.mediaType == .video; out.width = a.pixelWidth; out.height = a.pixelHeight; out.hasPlace = a.location != nil
+                out.name = PHAssetResource.assetResources(for: a).first { [.photo, .video].contains($0.type) }?.originalFilename ?? ""
+                once.resume(out)
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 10) { once.resume(nil) }
+        }
+    }
+
+    nonisolated private static func origin(_ a: PHAsset) async -> PhotoOrigin? {
+        guard var c = await clues(a) else { return nil }
         if PhotoOrigin.needsFile(c) { c.make = await ImageLoader.shared.make(of: a) }
         return PhotoOrigin.guess(c)
     }

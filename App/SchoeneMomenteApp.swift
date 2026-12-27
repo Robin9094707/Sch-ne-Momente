@@ -76,7 +76,8 @@ enum DebugLaunch {
             model.people.me = "A"
         }
         if args.contains("-echt") {
-            for _ in 0..<60 where model.origins.isChecking || model.origins.known.isEmpty { try? await Task.sleep(for: .milliseconds(500)) }
+            let began = Date.now
+            for _ in 0..<150 where model.origins.isChecking || model.origins.known.isEmpty { try? await Task.sleep(for: .milliseconds(500)) }
             let kinds = Dictionary(grouping: model.origins.known.values) { $0.rawValue }.mapValues(\.count).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
             let before = await model.assets(of: .all).assets.count
             model.show.settings.realness = .camera
@@ -85,7 +86,7 @@ enum DebugLaunch {
             let photos = await PhotoLibrary.everything().filter { $0.mediaType == .image }
             var top: [Float] = []
             for (i, a) in photos.enumerated() { for b in photos.dropFirst(i + 1) { if let x = VectorStore.shared.vector(a.localIdentifier), let y = VectorStore.shared.vector(b.localIdentifier) { top.append(Likeness.cosine(x, y)) } } }
-            let line = "Herkunft: \(kinds.joined(separator: ", ")). Alle \(before), nur Kamera \(after.count), falsch \(wrong). Ähnlichkeit: \(top.sorted(by: >).prefix(6).map { String(format: "%.3f", $0) }.joined(separator: " ")), über 0,975: \(top.count { $0 > 0.975 })"
+            let line = "Geprüft \(model.origins.known.count) von \(model.origins.total), offen \(model.origins.total - model.origins.known.count), ohne Antwort \(model.origins.stuck.count), \(Int(Date.now.timeIntervalSince(began))) s. Herkunft: \(kinds.joined(separator: ", ")). Alle \(before), nur Kamera \(after.count), falsch \(wrong). Ähnlichkeit: \(top.sorted(by: >).prefix(6).map { String(format: "%.3f", $0) }.joined(separator: " ")), über 0,985: \(top.count { $0 > 0.985 })"
             try? line.write(to: .documentsDirectory.appending(path: "echt"), atomically: true, encoding: .utf8)
         }
         if args.contains("-schmuck") {
