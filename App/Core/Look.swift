@@ -100,7 +100,7 @@ enum Program: String, Codable, Titled {
         case .quiz:
             s.specials = [.quiz]; s.specialFrequency = .often; s.duration = 9; s.order = .random; s.info = .always; s.videos = .off; s.mapFlights = .off
         case .journey:
-            s.order = .oldest; s.titles = true; s.specials = [.compare]; s.specialFrequency = .normal; s.mapFlights = .often
+            s.order = .oldest; s.titles = true; s.specials = [.compare, .years]; s.specialFrequency = .normal; s.mapFlights = .often
         }
         return s
     }

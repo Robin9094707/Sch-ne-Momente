@@ -7,7 +7,7 @@ import SwiftUI
 protocol Titled: CaseIterable, Identifiable, Hashable { var title: String { get } }
 
 enum CollageStyle: String, Codable, Titled {
-    case mosaic, hero, prints, editorial, film, gallery, postcard, carousel, cinema
+    case mosaic, hero, prints, editorial, film, gallery, postcard, carousel, cinema, slices
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -20,6 +20,7 @@ enum CollageStyle: String, Codable, Titled {
         case .postcard: "Postkarte"
         case .carousel: "Karussell"
         case .cinema: "Kino"
+        case .slices: "Schräge Bahnen"
         }
     }
     var symbol: String {
@@ -33,6 +34,7 @@ enum CollageStyle: String, Codable, Titled {
         case .postcard: "envelope.fill"
         case .carousel: "square.stack.3d.down.right"
         case .cinema: "popcorn.fill"
+        case .slices: "line.3.horizontal.decrease"
         }
     }
 }
@@ -158,9 +160,9 @@ enum Mood: String, Codable, Titled {
 
 /// Besondere Folien zwischen den Collagen.
 enum Special: String, Codable, Titled {
-    case compare, quiz
+    case compare, quiz, years
     var id: String { rawValue }
-    var title: String { switch self { case .compare: "Damals und heute"; case .quiz: "Quizfragen" } }
+    var title: String { switch self { case .compare: "Damals und heute"; case .quiz: "Quizfragen"; case .years: "Ein Mensch durch die Jahre" } }
 }
 
 enum Evening: String, Codable, Titled {
@@ -212,7 +214,7 @@ struct ShowSettings: Codable, Equatable {
 
     var peopleSource = PeopleSource.auto
     var backgroundWork = true
-    var version = 3
+    var version = 4
     var titles = true
     var specials: Set<Special> = Set(Special.allCases)
     var specialFrequency = Frequency.rare
@@ -241,6 +243,12 @@ struct ShowSettings: Codable, Equatable {
             if out.styles.isSuperset(of: [.mosaic, .hero, .prints, .editorial, .film, .gallery]) { out.styles = fresh.styles }
             if out.transitions.count >= 10 { out.transitions = fresh.transitions }
         }
+        // Wer vor 3.1 alles eingeschaltet hatte, bekommt auch das Neue.
+        if (saved["version"] as? Int ?? 0) < 4 {
+            if out.styles.isSuperset(of: Set(CollageStyle.allCases).subtracting([.slices])) { out.styles = fresh.styles }
+            if out.specials.isSuperset(of: [.compare, .quiz]) { out.specials = fresh.specials }
+        }
+        out.version = fresh.version
         return out
     }
 
@@ -260,7 +268,8 @@ struct Person: Identifiable, Hashable {
 }
 
 enum ShowSource: Codable, Hashable {
-    case people([String], together: Bool)
+    /// `solo`: nur Bilder, auf denen sonst niemand ist.
+    case people([String], together: Bool, solo: Bool? = nil)
     case all, favorites, onThisDay
     case album(String), year(Int), topic(Topic), place(String)
     case picked([String])
@@ -269,7 +278,7 @@ enum ShowSource: Codable, Hashable {
     /// Eindeutiger Schlüssel, unter dem der Fortschritt gespeichert wird.
     var key: String {
         switch self {
-        case .people(let ids, let together): "people:\(together):" + ids.sorted().joined(separator: ",")
+        case .people(let ids, let together, let solo): "people:\(together)\(solo == true ? ":solo" : ""):" + ids.sorted().joined(separator: ",")
         case .all: "all"
         case .favorites: "favorites"
         case .onThisDay: "day:" + Date.now.formatted(.iso8601.year().month().day())
@@ -388,16 +397,16 @@ struct Quiz: Equatable {
         return Quiz(question: "In welchem Jahr war das?", options: list.map(String.init), answer: list.firstIndex(of: year)!)
     }
 
-    static func place(_ place: String, others: [String], using r: inout some RandomNumberGenerator) -> Quiz? {
+    static func place(_ place: String, others: [String], question: String = "Wo war das?", using r: inout some RandomNumberGenerator) -> Quiz? {
         let wrong = Array(Set(others).subtracting([place])).sorted().shuffled(using: &r).prefix(2)
         guard wrong.count == 2 else { return nil }
         let list = ([place] + wrong).shuffled(using: &r)
-        return Quiz(question: "Wo war das?", options: list, answer: list.firstIndex(of: place)!)
+        return Quiz(question: question, options: list, answer: list.firstIndex(of: place)!)
     }
 }
 
 @MainActor @Observable final class Slide: Identifiable {
-    enum Content { case photos(CollageStyle), place(PlaceCard), clip(ClipPlayback), title(TitleCard), quiz(Quiz), compare(String, String) }
+    enum Content { case photos(CollageStyle), place(PlaceCard), clip(ClipPlayback), title(TitleCard), quiz(Quiz), compare(String, String), years(String, [String]) }
 
     let id = UUID()
     let content: Content
@@ -418,6 +427,8 @@ struct Quiz: Equatable {
     /// Bild hinter einer Titelkarte.
     var poster: UIImage?
     var picked: Int?
+    /// Was auf den gezeigten Bildern erkannt wurde.
+    @ObservationIgnored var tags: [String] = []
     var isRevealed = false
     /// Übergang steht fest, die Folie darf vorab aufgebaut werden.
     @ObservationIgnored var isPrepared = false
@@ -441,6 +452,7 @@ struct Quiz: Equatable {
         case .clip: ("video.fill", info.title)
         case .title(let t): ("textformat", t.title)
         case .quiz(let q): ("questionmark.bubble.fill", q.question)
+        case .years(let name, _): ("person.crop.circle.badge.clock", name)
         case .compare(let a, let b): ("clock.arrow.2.circlepath", "\(a) und \(b)")
         }
     }
@@ -457,7 +469,7 @@ struct Quiz: Equatable {
         case .clip(let c): c.loops ? standard : max(3, c.range.duration.seconds)
         case .title(let t): t.isOpening ? 4.5 : 4
         case .quiz: max(standard, 13)
-        case .compare: standard + 2
+        case .compare, .years: standard + 2
         }
     }
 

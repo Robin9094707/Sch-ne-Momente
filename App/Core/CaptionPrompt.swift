@@ -10,19 +10,19 @@ enum CaptionPrompt {
         var faces = 0
         var tags: [String] = []
         var photos = 1
-        var recentTitles: [String] = []
     }
 
     static func rules(voice: CaptionVoice, tone: CaptionTone) -> String {
         var r = """
             Du schreibst Bildtexte für das private Fotoalbum der Menschen, die gerade zuschauen. \(tone.instruction) \
-            Schreibe auf Deutsch. Greif ein konkretes Detail heraus, das wirklich zu sehen ist: ein Kuchen, ein Blick, das Licht, der Wind, ein Pulli.
+            Schreibe auf Deutsch.
+            Oberste Regel: Erwähne nur, was auf genau diesen Bildern eindeutig sichtbar ist oder unten als Ort und Zeit angegeben wird. Erfinde keine Gegenstände, Speisen, Tiere, Tätigkeiten, Anlässe oder Wetter. Bist du unsicher, schreib nur über Ort, Zeit und Licht.
             Zähle oder beschreibe Menschen niemals von außen. Verboten sind Wendungen wie „zwei Personen“, „ein Mann und eine Frau“, „Menschen“, „das Foto zeigt“, „im Bild“ oder „zu sehen“.
-            Erfinde keine Namen, Orte, Anlässe oder Beziehungen.
+            Erfinde keine Namen, Orte oder Beziehungen.
             """
         switch voice {
-        case .names: r += "\nSind Namen angegeben, nenne die Menschen beim Namen. Sind keine angegeben, sprich sie mit „ihr“ und „euch“ an, zum Beispiel: „Ihr und der viel zu große Kuchen“."
-        case .you: r += "\nSprich die Menschen auf den Bildern immer mit „ihr“ und „euch“ an, zum Beispiel: „Ihr und der viel zu große Kuchen“."
+        case .names: r += "\nSind Namen angegeben, nenne die Menschen beim Namen. Sind keine angegeben, sprich sie mit „ihr“ und „euch“ an."
+        case .you: r += "\nSprich die Menschen auf den Bildern immer mit „ihr“ und „euch“ an."
         case .neutral: r += "\nLass Menschen unerwähnt und beschreibe Stimmung, Ort und Dinge."
         }
         return r
@@ -34,8 +34,7 @@ enum CaptionPrompt {
         if let d = f.date { lines.append("Zeit: " + [d, f.daytime].compactMap { $0 }.joined(separator: ", ")) }
         if voice == .names, !f.names.isEmpty { lines.append("Namen der Menschen auf den Bildern: " + f.names.joined(separator: ", ")) }
         if f.faces == 0, f.names.isEmpty { lines.append("Es sind keine Gesichter erkennbar, sprich also über Ort und Stimmung.") }
-        if !f.tags.isEmpty { lines.append("Automatisch erkannt (englisch, nur als Hinweis): " + f.tags.prefix(6).joined(separator: ", ")) }
-        if !f.recentTitles.isEmpty { lines.append("Diese Überschriften gab es gerade schon, nimm etwas anderes: " + f.recentTitles.suffix(5).joined(separator: " | ")) }
+        if !f.tags.isEmpty { lines.append("Automatisch erkannt (englisch): " + f.tags.prefix(6).joined(separator: ", ")) }
         return lines.joined(separator: "\n")
     }
 
@@ -49,6 +48,20 @@ enum CaptionPrompt {
     static func isLovely(_ c: Caption) -> Bool {
         let all = (c.title + " " + c.text).lowercased()
         return !banned.contains { all.range(of: $0, options: .regularExpression) != nil }
+    }
+
+    /// Prüft den Text gegen das, was die Bilderkennung auf genau diesen Bildern gefunden hat.
+    /// Nennt er ein bekanntes Motiv, das dort fehlt, ist es erfunden.
+    static func isGrounded(_ c: Caption, tags: [String], place: String?) -> Bool {
+        func tokens(_ s: String) -> [String] { SearchParser.plain(s).components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty } }
+        let seen = Set(tags), given = Set(tokens(place ?? "")).union(["hause", "zuhause"])
+        for word in tokens(c.title + " " + c.text) where !given.contains(word) {
+            var needed = SearchParser.labels(for: word)
+            // Auch in zusammengesetzten Wörtern suchen.
+            if needed == nil { needed = SearchParser.words.filter { $0.key.count > 4 && (word.hasPrefix($0.key) || word.hasSuffix($0.key)) }.max { $0.key.count < $1.key.count }?.value }
+            if let needed, seen.isDisjoint(with: needed) { return false }
+        }
+        return true
     }
 
     static func clean(_ title: String, _ text: String) -> Caption? {

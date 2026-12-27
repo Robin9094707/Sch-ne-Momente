@@ -31,12 +31,19 @@ struct PlayerView: View {
 }
 
 private struct MoreMenu: View {
+    @Environment(AppModel.self) private var model
     let show: ShowEngine
+    var onScreen: [Person] = []
     let flash: (String) -> Void
     var body: some View {
         Button("Collage sichern", systemImage: "square.and.arrow.down") { Task { flash(await PlayerActions.save(show)) } }
         Button("Zu den Favoriten", systemImage: "heart") { Task { flash(await PlayerActions.favorite(show)) } }
         Button("Nicht mehr zeigen", systemImage: "eye.slash") { show.hideCurrent(); flash("Diese Bilder kommen nicht wieder") }
+        if !onScreen.isEmpty {
+            Menu("Person nie zeigen", systemImage: "person.slash.fill") {
+                ForEach(onScreen) { p in Button(p.name ?? "Unbenannt, auf \(p.count.formatted()) Bildern", role: .destructive) { model.people.setHidden(p, true); flash("\(p.name ?? "Diese Person") wird nicht mehr gezeigt") } }
+            }
+        }
         Divider()
         Button("Nächster Moment", systemImage: "forward.end") { show.skipMoment() }
         Button("Anderes Musikstück", systemImage: "music.note") { show.music.skip() }
@@ -92,11 +99,19 @@ private struct DevicePlayer: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var showSettings = false
     @State private var toast: String?
+    @State private var onScreen: [Person] = []
     private var show: ShowEngine { model.show }
 
     var body: some View {
         ZStack {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-tvlauf") {
+                // Die Fernsehbühne verkleinert, um sie im CI in Bewegung zu prüfen.
+                GeometryReader { g in StageView(show: show, role: .tv).frame(width: 1920, height: 1080).scaleEffect(g.size.width / 1920).position(x: g.size.width / 2, y: g.size.height / 2) }
+            } else { StageView(show: show) }
+            #else
             StageView(show: show)
+            #endif
             if let problem = show.problem { ProblemCard(text: problem) { show.stop(); show.dismissProblem() } }
             if controls { overlay.transition(.opacity) }
         }
@@ -106,6 +121,7 @@ private struct DevicePlayer: View {
             if v.translation.height > 120, abs(v.translation.width) < 80 { show.stop() } else if v.translation.width < -60 { show.next() } else if v.translation.width > 60 { show.previous() }
         })
         .simultaneousGesture(MagnifyGesture().onChanged { v in show.lens = .init(scale: min(5, max(1, v.magnification)), anchor: v.startAnchor) }.onEnded { _ in show.lens = .init() })
+        .task(id: show.current?.id) { onScreen = await model.people.persons(on: show.current?.items.map(\.asset) ?? []) }
         .statusBarHidden(!controls)
         .persistentSystemOverlays(controls ? .automatic : .hidden)
         .sheet(isPresented: $showSettings) { SettingsView(isSheet: true) }
@@ -132,7 +148,7 @@ private struct DevicePlayer: View {
                     RoundButton(symbol: "backward.fill", label: "Vorherige Folie") { show.previous(); scheduleHide() }
                     RoundButton(symbol: show.isPaused ? "play.fill" : "pause.fill", label: show.isPaused ? "Weiter" : "Pause", big: true) { show.togglePause(); scheduleHide() }
                     RoundButton(symbol: "forward.fill", label: "Nächste Folie") { show.next(); scheduleHide() }
-                    Menu { MoreMenu(show: show, flash: flash) } label: { Image(systemName: "ellipsis").font(.body).frame(width: 28, height: 32) }
+                    Menu { MoreMenu(show: show, onScreen: onScreen, flash: flash) } label: { Image(systemName: "ellipsis").font(.body).frame(width: 28, height: 32) }
                         .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Mehr")
                 }
             }
@@ -158,6 +174,22 @@ private struct DevicePlayer: View {
 
 // MARK: Fernbedienung für den Fernseher
 
+/// Kleine Porträts der Menschen, die gerade zu sehen sind.
+private struct OnScreenRow: View {
+    @Environment(AppModel.self) private var model
+    let persons: [Person]
+    let flash: (String) -> Void
+    var body: some View {
+        ForEach(persons) { p in
+            Menu {
+                Button("Nur Bilder mit \(p.name ?? "dieser Person")", systemImage: "play") { Task { await model.play(.people([p.id], together: false), title: p.name ?? "Ein Lieblingsmensch") } }
+                Button("Nie zeigen", systemImage: "eye.slash", role: .destructive) { model.people.setHidden(p, true); flash("\(p.name ?? "Diese Person") wird nicht mehr gezeigt") }
+            } label: { PersonBadge(person: p, isOn: false, size: 64).frame(width: 84) }
+                .buttonStyle(.plain).task { await model.people.loadPortrait(p) }
+        }
+    }
+}
+
 struct RemoteView: View {
     @Environment(AppModel.self) private var model
     @State private var showSettings = false
@@ -166,6 +198,7 @@ struct RemoteView: View {
     @State private var brightness: CGFloat?
     @State private var toast: String?
     @State private var base = ShowEngine.Lens()
+    @State private var onScreen: [Person] = []
     private var show: ShowEngine { model.show }
 
     var body: some View {
@@ -182,6 +215,7 @@ struct RemoteView: View {
                         if let slide = show.current, case .quiz(let q) = slide.content { quiz(slide, q) } else { reactions }
                         transport
                         if let slide = show.current, slide.items.count > 1 { singles(slide) }
+                        if !onScreen.isEmpty { strip("Gerade zu sehen") { OnScreenRow(persons: onScreen, flash: flash) } }
                         if !show.queue.isEmpty { upNext }
                         quick
                     }
@@ -195,6 +229,7 @@ struct RemoteView: View {
         }
         .statusBarHidden(isDimmed).persistentSystemOverlays(isDimmed ? .hidden : .automatic)
         .sheet(isPresented: $showSettings) { SettingsView(isSheet: true) }
+        .task(id: show.current?.id) { onScreen = await model.people.persons(on: show.current?.items.map(\.asset) ?? []) }
         .sheet(isPresented: $showSearch) { SearchView(isSheet: true) }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; dim(false) }
@@ -289,7 +324,7 @@ struct RemoteView: View {
                 RoundButton(symbol: "backward.fill", label: "Vorherige Folie") { show.previous() }
                 RoundButton(symbol: show.isPaused ? "play.fill" : "pause.fill", label: show.isPaused ? "Weiter" : "Pause", big: true) { show.togglePause() }
                 RoundButton(symbol: "forward.fill", label: "Nächste Folie") { show.next() }
-                Menu { MoreMenu(show: show, flash: flash) } label: { Image(systemName: "ellipsis").frame(width: 28, height: 32) }.buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Mehr")
+                Menu { MoreMenu(show: show, onScreen: onScreen, flash: flash) } label: { Image(systemName: "ellipsis").frame(width: 28, height: 32) }.buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Mehr")
             }
         }
     }

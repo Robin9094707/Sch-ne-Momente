@@ -6,11 +6,11 @@ import UIKit
 @Generable enum GeneratedMood { case ruhig, froehlich, romantisch, abenteuerlich, festlich, nostalgisch }
 
 @Generable struct GeneratedCaption {
-    @Guide(description: "Das konkreteste, schönste Detail der Bilder in wenigen Stichworten")
+    @Guide(description: "Was auf genau diesen Bildern eindeutig zu erkennen ist, nur Sichtbares, in wenigen Stichworten")
     var detail: String
-    @Guide(description: "Überschrift auf Deutsch, höchstens fünf Wörter, ohne Punkt")
+    @Guide(description: "Überschrift auf Deutsch, höchstens fünf Wörter, ohne Punkt, nur mit Dingen aus detail")
     var titel: String
-    @Guide(description: "Ein Satz auf Deutsch, höchstens 14 Wörter, der sich wie eine Erinnerung anfühlt")
+    @Guide(description: "Ein Satz auf Deutsch, höchstens 14 Wörter, der sich wie eine Erinnerung anfühlt und nichts nennt, was nicht in detail steht")
     var satz: String
     @Guide(description: "Die Stimmung des Augenblicks")
     var stimmung: GeneratedMood
@@ -49,17 +49,17 @@ import UIKit
         let prompt = CaptionPrompt.text(facts, voice: settings.voice)
         let job = Task { () -> Answer? in
             do {
-                // Klingt der erste Versuch nach Bildbeschreibung, gibt es genau einen zweiten.
+                // Klingt der erste Versuch nach Bildbeschreibung oder ist etwas erfunden, gibt es genau einen zweiten.
                 for attempt in 0..<2 {
                     try Task.checkCancellation()
-                    let p = attempt == 0 ? prompt : prompt + "\nWichtig: Beschreibe niemanden von außen und erwähne keine Fotos. Erzähl es wie eine gemeinsame Erinnerung."
+                    let p = attempt == 0 ? prompt : prompt + "\nWichtig: Beschreibe niemanden von außen und erwähne keine Fotos. Nenne keine Gegenstände, Speisen oder Tiere, sondern nur Ort, Zeit und Stimmung."
                     let answer: Answer? = switch settings.ai {
                     case .off: nil
                     case .apple: try await Self.apple(images, rules: rules, prompt: p)
-                    case .gemma: try await gemma.caption(images.first, system: rules, prompt: p)
+                    case .gemma: try await gemma.caption(Self.sheet(images), system: rules, prompt: p)
                     }
                     guard let answer else { return nil }
-                    if CaptionPrompt.isLovely(answer.caption) { lastError = nil; written += 1; return answer }
+                    if CaptionPrompt.isLovely(answer.caption), CaptionPrompt.isGrounded(answer.caption, tags: facts.tags, place: facts.place) { lastError = nil; written += 1; return answer }
                 }
                 return nil
             } catch {
@@ -71,6 +71,19 @@ import UIKit
         return await job.value
     }
 
+    /// Gemma nimmt nur ein Bild an, deshalb kommen alle Fotos der Folie auf einen Bogen.
+    private static func sheet(_ images: [UIImage]) -> UIImage? {
+        guard images.count > 1 else { return images.first }
+        let list = images.prefix(4), side: CGFloat = 512, rows = CGFloat((list.count + 1) / 2)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: side * 2, height: side * rows), format: format).image { c in
+            for (i, image) in list.enumerated() {
+                let s = fit(image.size, side - 8), x = CGFloat(i % 2) * side, y = CGFloat(i / 2) * side
+                image.draw(in: CGRect(x: x + (side - s.width) / 2, y: y + (side - s.height) / 2, width: s.width, height: s.height))
+            }
+        }
+    }
+
     private static func apple(_ images: [UIImage], rules: String, prompt: String) async throws -> Answer? {
         let model = SystemLanguageModel.default
         guard model.isAvailable, model.supportsLocale(Locale(identifier: "de_DE")) else { return nil }
@@ -79,7 +92,7 @@ import UIKit
         if model.capabilities.contains(.vision) {
             for image in images.prefix(3) { if let cg = await image.byPreparingThumbnail(ofSize: fit(image.size, 768))?.cgImage { pictures.append(cg) } }
         }
-        let answer = try await session.respond(generating: GeneratedCaption.self, options: GenerationOptions(temperature: 0.8, maximumResponseTokens: 240)) {
+        let answer = try await session.respond(generating: GeneratedCaption.self, options: GenerationOptions(temperature: 0.4, maximumResponseTokens: 240)) {
             prompt
             for picture in pictures { Attachment(picture) }
         }.content
@@ -203,7 +216,7 @@ import UIKit
         let text = prompt + """
             \n\nAntworte in genau drei Zeilen:
             TITEL: Überschrift mit höchstens fünf Wörtern
-            SATZ: ein Satz mit höchstens 14 Wörtern, der sich wie eine Erinnerung anfühlt
+            SATZ: ein Satz mit höchstens 14 Wörtern, nur über tatsächlich Sichtbares, Ort und Zeit
             STIMMUNG: ruhig, fröhlich, romantisch, abenteuerlich, festlich oder nostalgisch
             """
         let raw = try await runner.run(model: file.path(percentEncoded: false), system: system, prompt: text, jpeg: small?.jpegData(compressionQuality: 0.85))
@@ -235,7 +248,7 @@ actor GemmaRunner {
         guard let engine else { return "" }
         let chat = try await engine.createConversation(with: ConversationConfig(
             systemMessage: Message(system, role: .system),
-            samplerConfig: try SamplerConfig(topK: 40, topP: 0.95, temperature: 0.7),
+            samplerConfig: try SamplerConfig(topK: 40, topP: 0.9, temperature: 0.4),
             thinkingConfig: ThinkingConfig(enableThinking: false)))
         defer { chat.close() }
         var parts: [Content] = []

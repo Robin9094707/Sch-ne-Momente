@@ -26,6 +26,7 @@ import SwiftUI
     private(set) var hero: [PHAsset] = []
     private(set) var count = 0
     private(set) var allYears: [Int] = []
+    private var lastVeil = -1
     private var naming: Task<Void, Never>?
 
     nonisolated static func cell(_ l: CLLocation) -> String { "\(Int((l.coordinate.latitude * 4).rounded())),\(Int((l.coordinate.longitude * 3).rounded()))" }
@@ -63,10 +64,10 @@ import SwiftUI
         return list.isEmpty ? nil : list[(Calendar.current.ordinality(of: .day, in: .era, for: .now) ?? 0) % list.count]
     }
 
-    func refresh(_ insights: [String: Insight]) async {
+    func refresh(_ insights: [String: Insight], veil: Veil, revision: Int, faces: [String: Int]) async {
         struct Found: @unchecked Sendable { var topics: [Collection] = []; var places: [Collection] = []; var years: [Collection] = []; var trips: [Collection] = []; var numbers = Numbers(); var today: Collection?; var hero: [PHAsset] = []; var count = 0 }
         let found = await Task.detached { () -> Found in
-            let all = await PhotoLibrary.everything()
+            let all = await PhotoLibrary.everything().filter { a in veil.allows(a.localIdentifier, faces: a.mediaType == .video ? faces[a.localIdentifier] : insights[a.localIdentifier]?.faces) }
             var f = Found(); f.count = all.count
             func best(_ list: [PHAsset]) -> PHAsset? {
                 list.filter { $0.mediaType == .image }.max { score($0) < score($1) } ?? list.first
@@ -107,7 +108,7 @@ import SwiftUI
             trips = found.trips.map { var t = $0; t.title = t.coordinate.flatMap { Places.shared.known($0) }.map { Self.trip($0, t.date) } ?? ""; return t }
             allYears = found.years.compactMap { if case .year(let y) = $0.source { y } else { nil } }
             places = found.places.map { var p = $0; p.title = titles[p.id].flatMap { $0.isEmpty ? nil : $0 } ?? p.coordinate.flatMap { Places.shared.known($0) } ?? ""; return p }
-            if hero.isEmpty { hero = found.hero }
+            if hero.isEmpty || lastVeil != revision { hero = found.hero; lastVeil = revision }
         }
         naming?.cancel()
         naming = Task {

@@ -115,6 +115,7 @@ struct SlideView: View {
                 case .postcard: postcard
                 case .carousel: carousel
                 case .cinema: cinema
+                case .slices: slices
                 }
             case .place(let card): PlaceFlight(card: card, size: size, poster: slide.miniMap, isShown: !isPreview && !isStill, isLive: isLive)
             case .clip(let clip):
@@ -127,6 +128,9 @@ struct SlideView: View {
             case .compare(let a, let b):
                 backdrop
                 compareStage(a, b)
+            case .years(let name, let years):
+                backdrop
+                yearsStage(name, years)
             }
             if let a = slide.atmosphere, !isPreview { AtmosphereView(kind: a, seed: slide.seed, isStill: isStill) }
             if slide.showsInfo, hasOverlay { overlayInfo }
@@ -145,7 +149,7 @@ struct SlideView: View {
 
     private var hasOverlay: Bool {
         switch slide.content {
-        case .place, .title, .quiz, .compare: false
+        case .place, .title, .quiz, .compare, .years: false
         case .clip: true
         case .photos(let s): ![.editorial, .postcard, .cinema].contains(s)
         }
@@ -433,8 +437,9 @@ struct SlideView: View {
     }
 
     private func compareStage(_ a: String, _ b: String) -> some View {
-        let gap = 16 * unit, layout = isWide ? AnyLayout(HStackLayout(spacing: gap)) : AnyLayout(VStackLayout(spacing: gap))
-        let cell = isWide ? CGSize(width: (size.width - gap) / 2, height: size.height) : CGSize(width: size.width, height: (size.height - gap) / 2)
+        // Beide Fotos stoßen direkt aneinander, sonst stünde ein dunkler Streifen mitten im Bild.
+        let layout = isWide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        let cell = isWide ? CGSize(width: size.width / 2, height: size.height) : CGSize(width: size.width, height: size.height / 2)
         return ZStack {
             layout {
                 ForEach(Array(zip(slide.items, [a, b]).enumerated()), id: \.offset) { i, pair in
@@ -443,9 +448,9 @@ struct SlideView: View {
                             Text(pair.1).font(.system(size: max(40, 104 * unit), weight: .semibold, design: .serif)).foregroundStyle(.white).shadow(color: .black.opacity(0.7), radius: 16 * unit)
                                 .padding(.horizontal, 44 * unit).padding(.vertical, isWide ? 40 * unit : 130 * unit)
                         }
-                        .offset(x: shown || !isWide ? 0 : (i == 0 ? -30 : 30) * unit)
                 }
             }
+            Rectangle().fill(.white.opacity(0.9)).frame(width: isWide ? 5 * unit : size.width, height: isWide ? size.height : 5 * unit)
             VStack(spacing: 4 * unit) {
                 Text("Damals und heute").font(.system(size: max(17, 32 * unit), weight: .semibold, design: .serif))
                 if !slide.info.subtitle.isEmpty { Text(slide.info.subtitle).font(.system(size: max(12, 20 * unit))).opacity(0.75) }
@@ -453,6 +458,54 @@ struct SlideView: View {
             .foregroundStyle(.white).padding(.horizontal, 34 * unit).padding(.vertical, 18 * unit).background(.black.opacity(0.6), in: .capsule)
             .frame(maxHeight: .infinity, alignment: isWide ? .top : .center).padding(.top, isWide ? 44 * unit : 0)
         }
+    }
+
+    /// Schräg geschnittene Bahnen, die ohne dunkle Fugen aneinanderstoßen.
+    private var slices: some View {
+        let n = CGFloat(slide.items.count), span = isWide ? size.width : size.height, cross = isWide ? size.height : size.width, lean = cross * 0.2, step = span / max(1, n)
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(slide.items.enumerated()), id: \.element.id) { i, item in
+                let isFirst = i == 0, isLast = i == slide.items.count - 1, lo = isFirst ? 0 : step * CGFloat(i) - lean / 2, hi = isLast ? span : step * CGFloat(i + 1) + lean / 2
+                let shape = Slant(a: isFirst ? 0 : lean, b: hi - lo + (isLast ? 0 : 1), c: isLast ? hi - lo : hi - lo - lean + 1, d: 0, isWide: isWide)
+                PhotoCell(item: item, size: isWide ? CGSize(width: hi - lo, height: cross) : CGSize(width: cross, height: hi - lo), radius: 0, zoom: i % 2 == 0 ? drift(0.1) : 1.1 / drift(0.1))
+                    .clipShape(shape)
+                    .offset(x: isWide ? lo : 0, y: isWide ? 0 : lo)
+            }
+            Path { p in
+                for i in 1..<max(2, slide.items.count) where i < slide.items.count {
+                    let x = step * CGFloat(i)
+                    p.move(to: isWide ? CGPoint(x: x + lean / 2, y: 0) : CGPoint(x: 0, y: x + lean / 2)); p.addLine(to: isWide ? CGPoint(x: x - lean / 2, y: cross) : CGPoint(x: cross, y: x - lean / 2))
+                }
+            }
+            .stroke(.white.opacity(0.92), lineWidth: 7 * unit)
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    /// Ein Mensch durch die Jahre, von links nach rechts.
+    private func yearsStage(_ name: String, _ years: [String]) -> some View {
+        let n = CGFloat(max(1, slide.items.count)), circle = isWide ? min(size.width * 0.86 / n - 26 * unit, size.height * 0.46) : min(size.height * 0.7 / n - 24 * unit, size.width * 0.42)
+        let layout = isWide ? AnyLayout(HStackLayout(spacing: 26 * unit)) : AnyLayout(VStackLayout(spacing: 18 * unit))
+        return VStack(spacing: 40 * unit) {
+            VStack(spacing: 6 * unit) {
+                Text(name).font(.system(size: max(30, 78 * unit), weight: .semibold, design: .serif)).lineLimit(1).minimumScaleFactor(0.5)
+                if name != "Durch die Jahre" { Text("Durch die Jahre").font(.system(size: max(15, 30 * unit), weight: .medium)).opacity(0.8) }
+            }
+            layout {
+                ForEach(Array(zip(slide.items, years).enumerated()), id: \.offset) { i, pair in
+                    let row = isWide ? AnyLayout(VStackLayout(spacing: 16 * unit)) : AnyLayout(HStackLayout(spacing: 34 * unit))
+                    row {
+                        PhotoCell(item: pair.0, size: CGSize(width: circle, height: circle), radius: circle / 2, zoom: drift(0.06))
+                            .overlay { Circle().strokeBorder(Theme.gold, lineWidth: 5 * unit) }
+                            .shadow(color: .black.opacity(0.5), radius: 26 * unit, y: 12 * unit)
+                        Text(pair.1).font(.system(size: max(22, 46 * unit), weight: .semibold, design: .serif)).monospacedDigit()
+                    }
+                    .scaleEffect(shown ? 1 : 0.9)
+                    .animation(.spring(duration: 1, bounce: 0.3).delay(Double(i) * 0.12), value: arrived)
+                }
+            }
+        }
+        .foregroundStyle(.white).shadow(color: .black.opacity(0.3), radius: 6 * unit)
     }
 
     private var editorial: some View {
@@ -539,6 +592,17 @@ struct SlideView: View {
 }
 
 /// Ein Foto, das seine Zelle füllt und langsam auf das Gesicht zufährt.
+private struct Slant: Shape {
+    /// Ecken entlang der Laufrichtung: oben Anfang und Ende, unten Ende und Anfang.
+    let a: CGFloat, b: CGFloat, c: CGFloat, d: CGFloat
+    let isWide: Bool
+    func path(in r: CGRect) -> Path {
+        let cross = isWide ? r.height : r.width
+        func point(_ along: CGFloat, _ across: CGFloat) -> CGPoint { isWide ? CGPoint(x: along, y: across) : CGPoint(x: across, y: along) }
+        return Path { p in p.addLines([point(a, 0), point(b, 0), point(c, cross), point(d, cross)]); p.closeSubpath() }
+    }
+}
+
 struct PhotoCell: View {
     let item: SlideItem
     let size: CGSize

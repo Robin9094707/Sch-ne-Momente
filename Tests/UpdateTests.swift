@@ -15,7 +15,7 @@ final class UpdateTests: XCTestCase {
         for bad in ["Zwei Personen am Tisch", "2 Personen mit Kuchen", "Ein Mann und eine Frau", "Das Foto zeigt einen See", "Eine Frau lacht"] {
             XCTAssertFalse(CaptionPrompt.isLovely(Caption(title: bad, text: "")), bad)
         }
-        for good in ["Ihr und der viel zu große Kuchen", "Wind im Haar", "Euer Abend am Meer"] { XCTAssertTrue(CaptionPrompt.isLovely(Caption(title: good, text: "")), good) }
+        for good in ["Ihr beide ganz oben", "Wind im Haar", "Euer Abend am Meer"] { XCTAssertTrue(CaptionPrompt.isLovely(Caption(title: good, text: "")), good) }
     }
 
     func testNamesOnlyWhenWanted() {
@@ -170,5 +170,42 @@ final class UpdateTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testCaptionsOnlyNameWhatIsThere() {
+        func ok(_ t: String, _ tags: [String], _ place: String? = nil) -> Bool { CaptionPrompt.isGrounded(Caption(title: t, text: ""), tags: tags, place: place) }
+        for t in ["Ihr und der Kuchen", "Geburtstagskuchen für euch", "Kuchenduft", "Euer Hund am Strand", "Kerzenschein", "Schnee"] { XCTAssertFalse(ok(t, ["sky", "outdoor"]), t) }
+        XCTAssertTrue(ok("Ihr und der Kuchen", ["cake"])); XCTAssertTrue(ok("Abend am Meer", ["ocean"])); XCTAssertTrue(ok("Endlich zu Hause", []))
+        XCTAssertTrue(ok("Sommer in Schloss Holte", [], "Schloss Holte, Deutschland")); XCTAssertTrue(ok("Ihr zwei im Juni", []))
+        // Die Anweisung selbst darf der KI keine Motive in den Mund legen.
+        for v in CaptionVoice.allCases { for tone in CaptionTone.allCases {
+            let r = CaptionPrompt.rules(voice: v, tone: tone).lowercased()
+            for w in ["kuchen", "torte", "pulli", "hund", "strand"] { XCTAssertFalse(r.contains(w), w) }
+        } }
+    }
+
+    func testHiddenPeopleNeverPass() {
+        var v = Veil(isActive: true, blocked: ["a"], known: ["a": 2, "b": 1, "c": 1], needsCheck: true)
+        XCTAssertFalse(v.allows("a", faces: 2)); XCTAssertTrue(v.allows("b", faces: 1))
+        XCTAssertFalse(v.allows("neu", faces: nil), "Ungeprüftes ist nicht sicher"); XCTAssertFalse(v.allows("fremd", faces: 1)); XCTAssertTrue(v.allows("landschaft", faces: 0))
+        XCTAssertTrue(v.allows("c", faces: 3)); v.isStrict = true; XCTAssertFalse(v.allows("c", faces: 3))
+        XCTAssertTrue(Veil().allows("a", faces: nil))
+    }
+
+    func testSearchWithout() {
+        let f = SearchParser.parse("Anna ohne Ben am Strand", people: [("a", "Anna"), ("b", "Ben")], places: [])
+        XCTAssertEqual(f.people, ["a"]); XCTAssertEqual(f.without, ["b"]); XCTAssertTrue(f.unknown.isEmpty)
+    }
+
+    func testOldSessionsStillLoad() throws {
+        let old = Data(#"{"people":{"_0":["x"],"together":true}}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(ShowSource.self, from: old), .people(["x"], together: true))
+        XCTAssertNotEqual(ShowSource.people(["x"], together: false, solo: true).key, ShowSource.people(["x"], together: false).key)
+    }
+
+    func testVersionThreeGetsNewStyles() {
+        var s = ShowSettings(); s.version = 3; s.styles.remove(.slices); s.specials = [.compare, .quiz]
+        let n = ShowSettings.decode(try! JSONEncoder().encode(s)); XCTAssertTrue(n.styles.contains(.slices)); XCTAssertTrue(n.specials.contains(.years))
+        s.version = 4; XCTAssertFalse(ShowSettings.decode(try! JSONEncoder().encode(s)).styles.contains(.slices))
     }
 }

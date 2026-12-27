@@ -23,11 +23,12 @@ enum Reminders {
         }
     }
 
-    static func schedule(_ on: Bool) async {
+    static func schedule(_ on: Bool, allows: @MainActor (PHAsset) -> Bool = { AppModel.shared.allows($0) }) async {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: (1...31).map { "tag-\($0)" })
         guard on else { return }
-        let dates = await PhotoLibrary.everything().compactMap(\.creationDate)
+        let all = await PhotoLibrary.everything()
+        let dates = await MainActor.run { all.filter(allows).compactMap(\.creationDate) }
         for p in plan(dates) {
             let content = UNMutableNotificationContent()
             content.title = "An diesem Tag"

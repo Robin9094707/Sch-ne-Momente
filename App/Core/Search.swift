@@ -13,6 +13,7 @@ struct SearchFilter: Equatable {
     var weekdays: Set<Int> = []
     var places: Set<String> = []
     var people: [String] = []
+    var without: [String] = []
     var onlyVideos = false, onlyFavorites = false, wantsFaces: Bool?
     var terms: [Term] = []
     var unknown: [String] = []
@@ -80,7 +81,8 @@ enum SearchParser {
         func add(_ title: String, _ symbol: String) { f.terms.append(.init(title: title, symbol: symbol)) }
 
         for p in people.sorted(by: { $0.name.count > $1.name.count }) {
-            let name = plain(p.name)
+            let name = plain(p.name), first = name.split(separator: " ").first.map(String.init) ?? name
+            if take("ohne " + name) || (first.count > 2 && take("ohne " + first)) { f.without.append(p.id); add("Ohne " + p.name, "eye.slash.fill"); continue }
             if take(name) || take(name + "s") || name.split(separator: " ").first.map({ $0.count > 2 && take(String($0)) }) == true { f.people.append(p.id); add(p.name, "person.fill") }
         }
         // „Barcelona, Spanien“ wird über Stadt und Land gefunden.

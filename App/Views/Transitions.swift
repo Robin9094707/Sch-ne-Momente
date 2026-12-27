@@ -40,7 +40,10 @@ struct Reveal: ViewModifier, Animatable {
             }
         case .heart: content.mask { GeometryReader { g in Image(systemName: "heart.fill").resizable().frame(width: hypot(g.size.width, g.size.height) * 2.7 * p * p, height: hypot(g.size.width, g.size.height) * 2.5 * p * p).position(x: g.size.width / 2, y: g.size.height / 2) } }
         case .curtain:
-            content.mask { GeometryReader { g in Rectangle().frame(width: (g.size.width + 60) * p).blur(radius: 18 * q).position(x: g.size.width / 2, y: g.size.height / 2) } }
+            // Öffnet sich breit und weich, damit nie ein schmaler Streifen in der Mitte steht.
+            let open = p * 0.56
+            content.mask { LinearGradient(stops: [.init(color: .clear, location: 0.5 - open - 0.3), .init(color: .black, location: 0.5 - open), .init(color: .black, location: 0.5 + open), .init(color: .clear, location: 0.5 + open + 0.3)], startPoint: .leading, endPoint: .trailing) }
+                .opacity(min(1, p * 2.5))
         case .tiles:
             content.mask {
                 Canvas { c, size in

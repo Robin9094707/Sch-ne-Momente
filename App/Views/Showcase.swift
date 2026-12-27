@@ -39,6 +39,12 @@ struct ShowcaseView: View {
                     if session?.seen.isEmpty == false {
                         Button { Task { await model.play(showcase.source, title: showcase.title, fresh: true) } } label: { Image(systemName: "arrow.counterclockwise").frame(width: 28, height: 36) }.buttonStyle(.glass).accessibilityLabel("Von vorne beginnen")
                     }
+                    if (assets?.count ?? 0) > 60 {
+                        Button {
+                            let best = FilmMaker.pick(assets ?? [], insights: model.index.insights, count: 40)
+                            Task { await model.play(.picked(best.map(\.localIdentifier)), title: "Das Beste: \(showcase.title)", fresh: true) }
+                        } label: { Image(systemName: "star.fill").frame(width: 28, height: 36) }.buttonStyle(.glass).accessibilityLabel("Nur die 40 besten Bilder abspielen")
+                    }
                     Button { showFilm = true } label: { Image(systemName: "film.stack").frame(width: 28, height: 36) }.buttonStyle(.glass).accessibilityLabel("Film erstellen")
                 }
                 .disabled(assets?.isEmpty != false || model.isPreparing).padding(.horizontal, 20)
@@ -52,7 +58,7 @@ struct ShowcaseView: View {
         .ignoresSafeArea(edges: .top)
         .background { AmbientBackground() }
         .navigationBarTitleDisplayMode(.inline)
-        .task { assets = await model.assets(of: showcase.source).assets }
+        .task(id: model.veilRevision) { assets = await model.assets(of: showcase.source).assets }
         .fullScreenCover(item: $opened) { PhotoViewer(assets: assets ?? [], id: $0.id) }
         .sheet(isPresented: $showFilm) { FilmView(title: showcase.title, assets: assets ?? []).presentationDetents([.medium, .large]) }
     }
@@ -169,7 +175,7 @@ struct SearchView: View {
         }
         .searchable(text: $text, prompt: "Strand Sommer 2021")
         .onSubmit(of: .search) { model.search.remember(text) }
-        .task(id: text) {
+        .task(id: "\(text)#\(model.veilRevision)") {
             #if DEBUG
             if text.isEmpty, let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-suche") { text = ProcessInfo.processInfo.arguments[i + 1]; return }
             #endif
@@ -188,9 +194,9 @@ struct SearchView: View {
     /// Vorschläge nur aus dem, was es in dieser Mediathek wirklich gibt.
     private var suggestions: [String] {
         let d = model.discover, year = d.years.first?.title ?? "2025"
-        let names = model.people.persons.compactMap(\.name).prefix(3), places = d.places.map { $0.title.components(separatedBy: ",")[0] }.filter { !$0.isEmpty }.prefix(3)
-        var out = names.map { "\($0) im Sommer" } + places.map { $0 }
-        out += ["Sommer \(year)", "Letztes Jahr", "Weihnachten", "Videos", "Sonnenuntergang", "Kuchen", "Schnee", "Tiere", "Favoriten"]
+        let names = model.people.visiblePersons.compactMap(\.name).prefix(3), places = d.places.map { $0.title.components(separatedBy: ",")[0] }.filter { !$0.isEmpty }.prefix(3)
+        var out = names.map { "\($0) im Sommer" } + (names.count > 1 ? ["\(names[0]) ohne \(names[1])"] : []) + places.map { $0 }
+        out += ["Sommer \(year)", "Letztes Jahr", "Weihnachten", "Videos", "Sonnenuntergang", "Schnee", "Tiere", "Favoriten"]
         return out
     }
 

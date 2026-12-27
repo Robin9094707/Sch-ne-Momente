@@ -26,7 +26,7 @@ struct MainView: View {
         }
         .task(id: model.index.revision) {
             guard model.index.isLoaded else { return }
-            await model.discover.refresh(model.index.insights)
+            await model.refreshDiscover()
         }
     }
 
@@ -186,7 +186,7 @@ struct TodayView: View {
     }
 
     @ViewBuilder private var peopleRow: some View {
-        let persons = model.people.persons.prefix(12)
+        let persons = model.people.visiblePersons.prefix(12)
         if !persons.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 SectionTitle("Deine Menschen")
@@ -255,10 +255,11 @@ struct CollectionLink: View {
 
 private struct SessionCard: View {
     let session: ShowSession
+    @Environment(AppModel.self) private var model
     @State private var cover: PHAsset?
     var body: some View {
         CoverCard(title: session.title, detail: "\(session.seen.count.formatted()) von \(session.total.formatted()) gesehen", symbol: "play.circle.fill", asset: cover, width: 250, height: 164, progress: session.fraction)
-            .task(id: session.last) { cover = await PhotoLibrary.assets(ids: Array(session.last.prefix(1))).first }
+            .task(id: "\(session.last.first ?? "")\(model.veilRevision)") { cover = await PhotoLibrary.assets(ids: session.last).first(where: model.allows) }
     }
 }
 
@@ -268,6 +269,7 @@ struct PeopleView: View {
     @Environment(AppModel.self) private var model
     @State private var renaming: Person?
     @State private var newName = ""
+    @State private var showHidden = false
 
     var body: some View {
         let store = model.people
@@ -276,15 +278,14 @@ struct PeopleView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     Text("Tippe auf ein oder mehrere Gesichter. Halte eines gedrückt, um ihm einen Namen zu geben. Dann stehen die Namen auch in den Bildtexten.")
                         .font(.subheadline).foregroundStyle(.secondary)
-                    if store.selection.count > 1 {
-                        Picker("Auswahl", selection: Bindable(model).together) { Text("Alle Bilder von ihnen").tag(false); Text("Nur gemeinsame").tag(true) }.pickerStyle(.segmented)
-                    }
+                    if !store.persons.isEmpty { filters }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 14)], spacing: 22) {
-                        ForEach(store.persons) { person in
+                        ForEach(store.visiblePersons) { person in
                             PersonBadge(person: person, isOn: store.selection.contains(person.id))
                                 .onTapGesture { withAnimation(.bouncy) { if store.selection.contains(person.id) { store.selection.remove(person.id) } else { store.selection.insert(person.id) } } }
                                 .contextMenu {
                                     Button("Name ändern", systemImage: "pencil") { newName = person.name ?? ""; renaming = person }
+                                    Button("Nie zeigen", systemImage: "eye.slash", role: .destructive) { withAnimation { store.setHidden(person, true) } }
                                     Button("Sofort abspielen", systemImage: "play") { Task { await model.play(.people([person.id], together: false), title: person.name ?? "Ein Lieblingsmensch") } }
                                 }
                                 .task { await store.loadPortrait(person) }
@@ -297,6 +298,7 @@ struct PeopleView: View {
             }
             .background { AmbientBackground() }
             .navigationTitle("Personen")
+            .sheet(isPresented: $showHidden) { HiddenPeopleView(isSheet: true) }
             .safeAreaInset(edge: .bottom) { if !store.selectedPersons.isEmpty { startBar.transition(.move(edge: .bottom).combined(with: .opacity)) } }
             .animation(.smooth, value: store.selection.isEmpty)
         }
@@ -305,6 +307,31 @@ struct PeopleView: View {
             Button("Sichern") { store.rename(person.id, to: newName) }
             Button("Abbrechen", role: .cancel) {}
         }
+    }
+
+    private var filters: some View {
+        let store = model.people, count = store.hiddenPersons.count
+        return VStack(spacing: 14) {
+            if store.selection.count > 1 {
+                Picker("Auswahl", selection: Bindable(model).together) { Text("Alle Bilder von ihnen").tag(false); Text("Nur gemeinsame").tag(true) }.pickerStyle(.segmented)
+            }
+            if !store.selection.isEmpty {
+                Toggle(isOn: Bindable(model).solo) { Label("Sonst niemand im Bild", systemImage: store.selection.count == 1 ? "person.fill" : "person.2.fill") }
+                Divider()
+            }
+            Button { showHidden = true } label: {
+                HStack {
+                    Label(count == 0 ? "Personen ausblenden" : count == 1 ? "1 Person ausgeblendet" : "\(count) Personen ausgeblendet", systemImage: "eye.slash.fill")
+                    Spacer()
+                    HStack(spacing: -10) { ForEach(store.hiddenPersons.prefix(4)) { p in if let i = store.portraits[p.id] { Image(uiImage: i).resizable().scaledToFill().frame(width: 30, height: 30).clipShape(.circle).overlay { Circle().strokeBorder(.black.opacity(0.5), lineWidth: 1.5) } } } }
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(18).glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .animation(.smooth, value: store.selection.isEmpty)
     }
 
     @ViewBuilder private var empty: some View {
@@ -334,10 +361,50 @@ struct PeopleView: View {
     }
 }
 
+/// Auswahl der Menschen, die nirgends auftauchen sollen.
+struct HiddenPeopleView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var isSheet = false
+
+    var body: some View {
+        if isSheet {
+            NavigationStack { content.toolbar { Button("Fertig", systemImage: "checkmark") { dismiss() } } }.preferredColorScheme(.dark)
+        } else { content }
+    }
+
+    private var content: some View {
+        let store = model.people
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                Text("Tippe an, wer nie zu sehen sein soll. Jedes Bild mit diesem Menschen verschwindet aus Shows, Suche, Titelbildern, Filmen und Erinnerungen, auch wenn deine Lieblingsmenschen mit darauf sind.").font(.subheadline).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Besonders streng", isOn: Bindable(store).isStrict)
+                    Text("Lässt auch Bilder weg, auf denen ein Gesicht nicht zugeordnet werden konnte. Dadurch werden es weniger Bilder.").font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(18).glassEffect(.regular, in: .rect(cornerRadius: 24))
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 14)], spacing: 22) {
+                    ForEach(store.persons) { p in
+                        Button { withAnimation(.bouncy) { store.setHidden(p, !store.isHidden(p)) } } label: { PersonBadge(person: p, isOn: false, isHidden: store.isHidden(p)) }
+                            .buttonStyle(PressStyle()).task { await store.loadPortrait(p) }
+                    }
+                }
+                .sensoryFeedback(.selection, trigger: store.hidden)
+                if store.persons.isEmpty { ContentUnavailableView("Noch keine Personen", systemImage: "person.2", description: Text("Sobald Gesichter gefunden sind, kannst du hier auswählen.")) }
+                Text("Von hinten, stark verdeckt oder sehr klein erkennt keine Gesichtserkennung jeden. Rutscht doch einmal ein Bild durch, wähle in der Show „Nicht mehr zeigen“.").font(.footnote).foregroundStyle(.secondary)
+            }
+            .padding(20)
+        }
+        .background { AmbientBackground() }
+        .navigationTitle("Nie zeigen").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct PersonBadge: View {
     @Environment(AppModel.self) private var model
     let person: Person
     let isOn: Bool
+    var isHidden = false
     var size: CGFloat = 96
 
     var body: some View {
@@ -347,7 +414,9 @@ struct PersonBadge: View {
                 if let image = model.people.portraits[person.id] { Image(uiImage: image).resizable().scaledToFill().transition(.opacity) }
                 else { Image(systemName: "person.fill").font(.largeTitle).foregroundStyle(.tertiary) }
             }
+            .saturation(isHidden ? 0 : 1).opacity(isHidden ? 0.35 : 1)
             .frame(width: size, height: size).clipShape(.circle)
+            .overlay { if isHidden { Image(systemName: "eye.slash.fill").font(.title).foregroundStyle(.white).shadow(radius: 4).transition(.scale) } }
             .overlay { Circle().strokeBorder(isOn ? Theme.gold : .white.opacity(0.18), lineWidth: isOn ? 4 : 1) }
             .overlay(alignment: .bottomTrailing) {
                 if isOn { Image(systemName: "checkmark.circle.fill").font(.title2).symbolRenderingMode(.palette).foregroundStyle(.black, Theme.gold).transition(.scale) }
@@ -360,8 +429,8 @@ struct PersonBadge: View {
             }
         }
         .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+        .accessibilityElement(children: .combine).accessibilityValue(isHidden ? "Ausgeblendet" : "")
+        .accessibilityAddTraits(isOn || isHidden ? [.isButton, .isSelected] : .isButton)
     }
 }
 

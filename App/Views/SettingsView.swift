@@ -20,7 +20,10 @@ struct SettingsView: View {
                     link("KI-Texte", "text.quote", .blue) { AISettings() }
                     link("Musik", "music.note", .pink) { MusicSettings() }
                 }
-                Section { link("Personen und Analyse", "person.2.fill", .indigo) { LibrarySettings() } }
+                Section {
+                    link("Nie zeigen", "eye.slash.fill", .gray) { HiddenPeopleView() }
+                    link("Personen und Analyse", "person.2.fill", .indigo) { LibrarySettings() }
+                }
                 Section { LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") }
             }
             .scrollContentBackground(.hidden).background { AmbientBackground() }

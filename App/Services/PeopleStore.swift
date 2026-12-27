@@ -10,6 +10,12 @@ import SwiftUI
     var selection: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "selection") ?? []) {
         didSet { rememberAnchors(); UserDefaults.standard.set(Array(selection), forKey: "selection") }
     }
+    /// Diese Menschen werden nirgends gezeigt. Gemerkt werden auch die Namen, falls sich die Kennung ändert.
+    private(set) var hidden: [String: String] = UserDefaults.standard.dictionary(forKey: "ausgeblendet") as? [String: String] ?? [:]
+    var isStrict = UserDefaults.standard.bool(forKey: "ausblendenStreng") { didSet { UserDefaults.standard.set(isStrict, forKey: "ausblendenStreng"); changedVeil() } }
+    @ObservationIgnored var onVeil: (() -> Void)?
+    @ObservationIgnored private var cachedVeil: Veil?
+    @ObservationIgnored private var applePresent: [String: Set<String>]?
     var portraits: [String: UIImage] = [:]
 
     /// Merkt sich benannte und gewählte Personen anhand einzelner Gesichter, denn die Gruppen-IDs
@@ -22,12 +28,68 @@ import SwiftUI
     /// Wird aufgerufen, wenn neue Fotos zugeordnet wurden (die laufende Show wächst mit).
     @ObservationIgnored var onGrowth: (() -> Void)?
 
+    func isHidden(_ p: Person) -> Bool { hidden[p.id] != nil || p.name.map { n in hidden.values.contains { !$0.isEmpty && $0.lowercased() == n.lowercased() } } ?? false }
+    var hiddenPersons: [Person] { persons.filter(isHidden) }
+    var visiblePersons: [Person] { persons.filter { !isHidden($0) } }
+
+    func setHidden(_ p: Person, _ on: Bool) {
+        if on { hidden[p.id] = p.name ?? "" } else { hidden = hidden.filter { $0.key != p.id && (p.name == nil || $0.value.lowercased() != p.name!.lowercased()) } }
+        UserDefaults.standard.set(hidden, forKey: "ausgeblendet")
+        if on { for q in persons where isHidden(q) { selection.remove(q.id) } }
+        rememberAnchors()
+        changedVeil()
+    }
+
+    private func changedVeil() { cachedVeil = nil; onVeil?() }
+
+    /// Dieselbe Person kann mehrfach erkannt worden sein. Gleicher Name heißt: gehört zusammen.
+    func group(_ id: String) -> Set<String> {
+        guard !usesApplePeople, let n = persons.first(where: { $0.id == id })?.name?.lowercased() else { return [id] }
+        return Set(persons.filter { $0.name?.lowercased() == n }.map(\.id)).union([id])
+    }
+
+    /// Wer auf welchem Bild erkannt wurde.
+    func presence() async -> [String: Set<String>] {
+        guard usesApplePeople else { return present }
+        if let applePresent { return applePresent }
+        let ids = Set(persons.map(\.id)).union(hidden.keys)
+        let map = await Task.detached {
+            var out: [String: Set<String>] = [:]
+            for id in ids { for a in SMPeopleBridge.assets(forPersonIdentifier: id) { out[a.localIdentifier, default: []].insert(id) } }
+            return out
+        }.value
+        applePresent = map
+        return map
+    }
+
+    /// Neue Fotos könnten inzwischen zugeordnet worden sein.
+    func refreshPresence() { if usesApplePeople, !hidden.isEmpty { applePresent = nil; changedVeil() } }
+
+    func veil() async -> Veil {
+        guard !hidden.isEmpty else { return Veil() }
+        for _ in 0..<600 where phase != .ready { try? await Task.sleep(for: .milliseconds(100)) }
+        // Ohne Personendaten ist nichts sicher.
+        guard phase == .ready else { return Veil(isActive: true, needsCheck: true) }
+        if let cachedVeil { return cachedVeil }
+        let map = await presence(), bad = Set(hidden.keys).union(hiddenPersons.map(\.id))
+        let v = Veil(isActive: true, blocked: Set(map.filter { !$0.value.isDisjoint(with: bad) }.keys), known: map.mapValues(\.count), needsCheck: !usesApplePeople, isStrict: isStrict)
+        cachedVeil = v
+        return v
+    }
+
+    func persons(on assets: [PHAsset]) async -> [Person] {
+        var ids: Set<String> = []
+        if usesApplePeople { ids = await Task.detached { Set(assets.flatMap { SMPeopleBridge.personIdentifiers(in: $0) }) }.value } else { for a in assets { ids.formUnion(present[a.localIdentifier] ?? []) } }
+        return persons.filter { ids.contains($0.id) }
+    }
+
     var selectedPersons: [Person] { persons.filter { selection.contains($0.id) } }
 
     /// - Returns: ob die App Gesichter selbst suchen muss.
     func load(_ source: PeopleSource, cached: [Indexer.Cluster]) async -> Bool {
         phase = .loading
-        defer { phase = .ready }
+        defer { phase = .ready; changedVeil() }
+        applePresent = nil
         usesApplePeople = false
         if source == .auto {
             let found = await Self.applePeople()
@@ -43,7 +105,7 @@ import SwiftUI
 
     func clear() { persons = []; clusters = [:]; present = [:]; portraits = [:] }
 
-    func receive(_ list: [Indexer.Cluster]) async { await apply(list); onGrowth?() }
+    func receive(_ list: [Indexer.Cluster]) async { await apply(list); changedVeil(); onGrowth?() }
 
     /// Namen der Menschen auf diesen Fotos, soweit bekannt.
     func names(on slide: [PHAsset]) async -> [String] {
@@ -106,13 +168,15 @@ import SwiftUI
         profiles[id, default: Profile(anchors: anchors(id))].name = clean.isEmpty ? nil : clean
         saveProfiles()
         if let i = persons.firstIndex(where: { $0.id == id }) { persons[i].name = clean.isEmpty ? nil : clean }
+        if hidden[id] != nil { hidden[id] = clean; UserDefaults.standard.set(hidden, forKey: "ausgeblendet") }
+        if !hidden.isEmpty { changedVeil() }
     }
 
     private func anchors(_ id: String) -> Set<String> { Set(clusters[id]?.faces.prefix(40).map(\.id) ?? []) }
 
     private func rememberAnchors() {
         guard !clusters.isEmpty else { return }
-        for id in selection where clusters[id] != nil && profiles[id] == nil { profiles[id] = Profile(anchors: anchors(id)) }
+        for id in selection.union(hidden.keys) where clusters[id] != nil && profiles[id] == nil { profiles[id] = Profile(anchors: anchors(id)) }
         saveProfiles()
     }
 
@@ -133,7 +197,7 @@ import SwiftUI
                 }
             }.value)
         }
-        let sets = ids.compactMap { clusters[$0] }.map { Set($0.faces.map(\.asset)) }
+        let sets = ids.map { id in group(id).compactMap { clusters[$0] }.reduce(into: Set<String>()) { $0.formUnion($1.faces.map(\.asset)) } }.filter { !$0.isEmpty }
         guard let first = sets.first, !together || sets.count == ids.count else { return Selection() }
         let merged = sets.dropFirst().reduce(first) { together ? $0.intersection($1) : $0.union($1) }
         var out = Selection(), plain: Set<String> = []

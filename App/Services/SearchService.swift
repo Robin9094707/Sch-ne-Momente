@@ -36,9 +36,12 @@ import SwiftUI
             let s = await people.assets(of: filter.people, together: true)
             allowed = Set(s.assets.map(\.localIdentifier)); parts = s.clips
         }
-        let f = filter
+        var banned: Set<String> = []
+        if !filter.without.isEmpty { banned = Set(await people.assets(of: filter.without, together: false).assets.map(\.localIdentifier)) }
+        let f = filter, out = banned
         let assets = await Task.detached { () -> [PHAsset] in
             await PhotoLibrary.everything().filter { a in
+                if out.contains(a.localIdentifier) { return false }
                 if let allowed, !allowed.contains(a.localIdentifier) { return false }
                 let i = insights[a.localIdentifier]
                 if i?.isDocument == true { return false }

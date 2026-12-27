@@ -15,6 +15,12 @@ import SwiftUI
     var tab = Tab.today
     var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     var together = UserDefaults.standard.bool(forKey: "together") { didSet { UserDefaults.standard.set(together, forKey: "together") } }
+    /// Zusätzlich zur Auswahl: nur Bilder, auf denen sonst niemand ist.
+    var solo = UserDefaults.standard.bool(forKey: "solo") { didSet { UserDefaults.standard.set(solo, forKey: "solo") } }
+    private(set) var veil = Veil()
+    /// Zählt hoch, sobald sich ändert, was gezeigt werden darf.
+    private(set) var veilRevision = 0
+    @ObservationIgnored private var veilTask: Task<Void, Never>?
     var isPreparing = false
     /// Mit Fernseher lässt sich die Fernbedienung einklappen, die Show läuft dort weiter.
     var isRemoteHidden = false
@@ -35,10 +41,59 @@ import SwiftUI
         show.placeNames = { [discover] in discover.places.map { $0.title.components(separatedBy: ",")[0] }.filter { !$0.isEmpty } }
         NowPlaying.shared.connect(show)
         people.onGrowth = { [weak self] in
-            guard let self, case .people(let ids, let together)? = self.show.session?.source else { return }
-            Task { let s = await self.people.assets(of: ids, together: together); self.show.extend(s.assets, clips: s.clips) }
+            guard let self, let source = self.show.session?.source else { return }
+            if case .people = source {} else if self.people.hidden.isEmpty { return }
+            Task { let s = await self.assets(of: source); self.show.extend(s.assets, clips: s.clips) }
         }
+        people.onVeil = { [weak self] in
+            guard let self else { return }
+            self.veilTask?.cancel()
+            self.veilTask = Task { await self.refreshVeil() }
+        }
+        show.isAllowed = { [weak self] in self?.allows($0) ?? false }
+        show.knownNames = { [people] in Array(Set(people.visiblePersons.compactMap(\.name))) }
+        show.portraitPhotos = { [weak self] in await self?.portraitPhotos() }
         BackgroundWork.shared.nightJob = { [weak self] in await self?.begin(); await self?.index.finishOvernight() }
+    }
+
+    // MARK: Ausgeblendete Menschen
+
+    /// Die eine Regel für alles, was gezeigt wird: Shows, Suche, Titelbilder, Filme und Erinnerungen.
+    func allows(_ a: PHAsset) -> Bool {
+        guard veil.isActive else { return people.hidden.isEmpty }
+        return veil.allows(a.localIdentifier, faces: faces(a))
+    }
+
+    private func faces(_ a: PHAsset) -> Int? {
+        a.mediaType == .video ? index.clips[a.localIdentifier].map { $0.map(\.faces).max() ?? 0 } : index.insights[a.localIdentifier]?.faces
+    }
+
+    private func refreshVeil() async {
+        let fresh = await people.veil()
+        guard !Task.isCancelled else { return }
+        let wasActive = veil.isActive
+        veil = fresh
+        guard fresh.isActive || wasActive else { return }
+        veilRevision += 1
+        show.purge()
+        await refreshDiscover()
+    }
+
+    func refreshDiscover() async {
+        // Titelbilder erst zeigen, wenn feststeht, wer darauf sein darf.
+        if veil.isActive == people.hidden.isEmpty { veil = await people.veil() }
+        await discover.refresh(index.insights, veil: veil, revision: veilRevision, faces: index.clips.mapValues { $0.map(\.faces).max() ?? 0 })
+    }
+
+    /// Bilder, auf denen nur ein bestimmter bekannter Mensch zu sehen ist.
+    private func portraitPhotos() async -> (name: String, assets: [PHAsset])? {
+        var list = people.visiblePersons.filter { $0.name != nil }
+        if case .people(let ids, _, _)? = show.session?.source { list = people.visiblePersons.filter { ids.contains($0.id) } }
+        for p in list.shuffled().prefix(3) {
+            let found = await people.assets(of: [p.id], together: false).assets.filter { $0.mediaType == .image && $0.creationDate != nil && allows($0) && index.insights[$0.localIdentifier]?.faces == 1 }
+            if found.count >= 3 { return (p.name ?? "", found) }
+        }
+        return nil
     }
 
     private func updateCanvas() { show.canvas = tv ?? deviceCanvas }
@@ -52,7 +107,7 @@ import SwiftUI
         guard access == .authorized || access == .limited, !hasBegun else { return }
         hasBegun = true
         let clusters = await index.load()
-        Task { await discover.refresh(index.insights) }
+        Task { await refreshDiscover() }
         index.start(needsFaces: await people.load(show.settings.peopleSource, cached: clusters))
         if show.settings.reminders { await Reminders.schedule(true) }
     }
@@ -72,7 +127,7 @@ import SwiftUI
     func becameActive() {
         access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         show.captions.gemma.finishPending()
-        Task { await begin(); index.resumeIfNeeded() }
+        Task { await begin(); index.resumeIfNeeded(); people.refreshPresence() }
     }
 
     func enteredBackground() {
@@ -83,7 +138,7 @@ import SwiftUI
 
     // MARK: Wiedergabe
 
-    var peopleSource: ShowSource { .people(Array(people.selection), together: together && people.selection.count > 1) }
+    var peopleSource: ShowSource { .people(Array(people.selection), together: together && people.selection.count > 1, solo: solo ? true : nil) }
 
     var peopleTitle: String {
         let chosen = people.selectedPersons, names = chosen.compactMap(\.name)
@@ -116,7 +171,15 @@ import SwiftUI
     func assets(of source: ShowSource) async -> PeopleStore.Selection {
         var found = PeopleStore.Selection()
         switch source {
-        case .people(let ids, let together): found = await people.assets(of: ids, together: together)
+        case .people(let ids, let together, let solo):
+            found = await people.assets(of: ids, together: together)
+            if solo == true {
+                let who = await people.presence(), wanted = ids.reduce(into: Set<String>()) { $0.formUnion(people.group($1)) }
+                found.assets = found.assets.filter { a in
+                    let on = who[a.localIdentifier] ?? []
+                    return on.isSubset(of: wanted) && (faces(a) ?? (people.usesApplePeople ? 0 : 99)) <= on.count
+                }
+            }
         case .search(let text):
             let r = await find(text)
             found.assets = r.assets; found.clips = r.clips
@@ -126,12 +189,18 @@ import SwiftUI
             let insights = index.insights
             found.assets = await Task.detached { await PhotoLibrary.everything().filter { Discover.matches($0, source, insights) } }.value
         }
+        if !people.hidden.isEmpty {
+            veil = await people.veil()
+            found.assets = found.assets.filter(allows)
+        }
         found.assets.sort { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
         return found
     }
 
     func find(_ text: String) async -> SearchService.Result {
-        await search.find(text, people: people, places: discover.places.filter { !$0.title.isEmpty }.compactMap { p in if case .place(let id) = p.source { (id, p.title) } else { nil } }, insights: index.insights, clips: index.clips)
+        var r = await search.find(text, people: people, places: discover.places.filter { !$0.title.isEmpty }.compactMap { p in if case .place(let id) = p.source { (id, p.title) } else { nil } }, insights: index.insights, clips: index.clips)
+        if !people.hidden.isEmpty { veil = await people.veil(); r.assets = r.assets.filter(allows) }
+        return r
     }
 
     /// Irgendetwas Schönes, ohne lange zu überlegen.

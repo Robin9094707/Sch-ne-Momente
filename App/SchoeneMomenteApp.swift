@@ -79,14 +79,45 @@ enum DebugLaunch {
             try? text.write(to: .documentsDirectory.appending(path: "filmtext"), atomically: true, encoding: .utf8)
             return
         }
+        if args.contains("-personen") { await people(model); return }
         guard let i = args.firstIndex(of: "-autostart"), args.count > i + 2 else { return }
         var s = ShowSettings()
         s.styles = [CollageStyle(rawValue: args[i + 1]) ?? .mosaic]
         s.photosPerCollage = Int(args[i + 2]) ?? 0
         s.duration = 6; s.videos = .off; s.mapFlights = .off; s.specialFrequency = .off
+        if args[i + 1] == "alle" { s.styles = Set(CollageStyle.allCases); s.specialFrequency = .often; s.videos = .often }
         model.show.settings = s
         if ["place", "clip"].contains(args[i + 1]) { await model.show.present(args[i + 1]); return }
         await model.play(.all, title: "Alle Momente")
+    }
+
+    /// Drei erfundene Personen: Wer ausgeblendet ist, darf nirgends mehr auftauchen.
+    @MainActor private static func people(_ model: AppModel) async {
+        for _ in 0..<240 where model.index.state != .done || model.people.phase != .ready { try? await Task.sleep(for: .seconds(0.5)) }
+        let ids = await PhotoLibrary.everything().filter { $0.mediaType == .image }.map(\.localIdentifier).sorted()
+        func cluster(_ id: String, _ range: [Int]) -> Indexer.Cluster { .init(id: id, faces: range.filter { $0 < ids.count }.map { .init(id: "\(id)-\($0)", asset: ids[$0], box: CGRect(x: 0.5, y: 0.55, width: 0.25, height: 0.25)) }) }
+        await model.people.receive([cluster("A", Array(0...9)), cluster("B", Array(5...14)), cluster("C", [3, 7, 8, 12])])
+        for (id, name) in [("A", "Anna"), ("B", "Ben"), ("C", "Carla")] { model.people.rename(id, to: name) }
+        func count(_ s: ShowSource) async -> Int { await model.assets(of: s).assets.count }
+        var out = ["vorher \(await count(.people(["A", "B"], together: false)))", "gemeinsam \(await count(.people(["A", "B"], together: true)))", "allein \(await count(.people(["A"], together: false, solo: true)))"]
+        let banned = Set([3, 7, 8, 12].map { ids[$0] }), carla = model.people.persons.first { $0.id == "C" }!
+        await model.play(.all, title: "Alle Momente")
+        try? await Task.sleep(for: .seconds(6))
+        model.people.setHidden(carla, true)
+        try? await Task.sleep(for: .seconds(3))
+        out += ["danach \(await count(.people(["A", "B"], together: false)))", "gemeinsam danach \(await count(.people(["A", "B"], together: true)))"]
+        let shown = [model.show.current].compactMap { $0 } + model.show.queue + model.show.outgoing
+        let everywhere = await model.assets(of: .all).assets + model.find("Himmel").assets + model.discover.hero + shown.flatMap { $0.items.map(\.asset) }
+        out.append("durchgerutscht \(everywhere.filter { banned.contains($0.localIdentifier) }.count) von \(everywhere.count)")
+        try? out.joined(separator: ", ").write(to: .documentsDirectory.appending(path: "personen"), atomically: true, encoding: .utf8)
+        model.show.stop(); model.people.selection = ["A", "B"]; model.tab = .people
+        try? await Task.sleep(for: .seconds(9))
+        model.show.settings = ShowSettings(); model.tv = CGSize(width: 1920, height: 1080)
+        await model.play(.people(["A", "B"], together: false), title: "Anna und Ben")
+        try? await Task.sleep(for: .seconds(9))
+        // Für die folgenden Prüfungen wieder aufräumen.
+        for p in model.people.hiddenPersons { model.people.setHidden(p, false) }
+        model.people.selection = []
     }
 
     /// Kurzer Film mit wandernden Farben, um die Suche nach Video-Highlights zu prüfen.

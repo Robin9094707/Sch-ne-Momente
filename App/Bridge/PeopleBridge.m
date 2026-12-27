@@ -45,7 +45,7 @@ static PHFetchOptions *options(BOOL people) {
             return [value(b, @"faceCount") compare:value(a, @"faceCount")];
         }];
         for (id p in persons) {
-            if (result.count >= 60) break;
+            if (result.count >= 200) break;
             @autoreleasepool {
                 NSString *ident = value(p, @"localIdentifier");
                 if (!ident) continue;
