@@ -718,8 +718,7 @@ struct SlideView: View {
                             ForEach(0..<total, id: \.self) { i in
                                 // Teilerfremde Schrittweite: jede Kachel kommt genau einmal an die Reihe.
                                 let order = (i * 17 + Int(slide.seed % 40)) % total, open = isStill ? order < total / 2 : arrived
-                                Rectangle().fill(Theme.night[(i + i / nx) % 2 + 1].mix(with: slide.tone.color, by: 0.25)).overlay { Rectangle().strokeBorder(.white.opacity(0.09), lineWidth: unit) }
-                                    .frame(width: tile.width + 0.5, height: tile.height + 0.5).scaleEffect(open ? 0.2 : 1).rotationEffect(.degrees(open ? 40 : 0)).opacity(open ? 0 : 1)
+                                puzzleTile(i, row: i / nx, tile: tile, open: open)
                                     .animation(.smooth(duration: 0.8).delay(1.6 + Double(order) * step), value: arrived)
                                     .offset(x: CGFloat(i % nx) * tile.width, y: CGFloat(i / nx) * tile.height)
                             }
@@ -734,6 +733,14 @@ struct SlideView: View {
             .lineLimit(1).minimumScaleFactor(0.5).opacity(shown ? 1 : 0).animation(.smooth(duration: 1).delay(length * 0.72), value: arrived)
         }
         .foregroundStyle(.white).shadow(color: .black.opacity(0.35), radius: 8 * unit).padding(40 * unit)
+    }
+
+    private func puzzleTile(_ i: Int, row: Int, tile: CGSize, open: Bool) -> some View {
+        let base: Color = Theme.night[(i + row) % 2 + 1], color: Color = base.mix(with: slide.tone.color, by: 0.25)
+        return Rectangle().fill(color)
+            .overlay { Rectangle().strokeBorder(Color.white.opacity(0.09), lineWidth: unit) }
+            .frame(width: tile.width + 0.5, height: tile.height + 0.5)
+            .scaleEffect(open ? 0.2 : 1).rotationEffect(.degrees(open ? 40 : 0)).opacity(open ? 0 : 1)
     }
 
     private func numbersStage(_ facts: [Fact]) -> some View {
