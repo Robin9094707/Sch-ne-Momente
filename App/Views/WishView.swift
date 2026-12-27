@@ -10,7 +10,6 @@ struct WishView: View {
     @State private var result: SearchService.Result?
     @State private var task: Task<Void, Never>?
     @State private var opened: Opened?
-    @State private var glow = false
     @FocusState private var isTyping: Bool
     private struct Opened: Identifiable { let id: String }
 
@@ -32,7 +31,6 @@ struct WishView: View {
         .fullScreenCover(item: $opened) { PhotoViewer(assets: result?.assets.reversed() ?? [], id: $0.id) }
         .onDisappear { task?.cancel() }
         .onAppear {
-            withAnimation(.easeInOut(duration: 5).repeatForever(autoreverses: true)) { glow = true }
             #if DEBUG
             if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-wunsch") { text = ProcessInfo.processInfo.arguments[i + 1]; search(); return }
             #endif
@@ -54,9 +52,14 @@ struct WishView: View {
         }
         .padding(20)
         .background {
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .fill(AngularGradient(colors: [Theme.gold, .pink, .purple, .blue, .teal, Theme.gold], center: .center, angle: .degrees(glow ? 360 : 0)))
-                .blur(radius: 22).opacity(model.search.stage == nil ? 0.35 : 0.75)
+            // Der Schein dreht sich nach der Uhr. Eine Endlos-Animation würde auch Größe und Lage des Feldes erfassen,
+            // sobald es sich beim Öffnen, Tippen oder mit der Tastatur bewegt.
+            TimelineView(.animation(minimumInterval: 1 / 30)) { t in
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .fill(AngularGradient(colors: [Theme.gold, .pink, .purple, .blue, .teal, Theme.gold], center: .center, angle: .degrees(t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 12) * 30)))
+                    .blur(radius: 22)
+            }
+            .opacity(model.search.stage == nil ? 0.35 : 0.75).allowsHitTesting(false)
         }
         .glassEffect(.regular, in: .rect(cornerRadius: 30)).padding(.horizontal, 20)
         .animation(.smooth, value: model.search.stage)

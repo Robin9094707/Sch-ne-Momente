@@ -611,7 +611,7 @@ struct SlideView: View {
 
     private func infoText(large: Bool) -> some View {
         let k = settings.textSize.factor
-        func font(_ size: CGFloat, _ least: CGFloat) -> CGFloat { max(least, size * unit) * k }
+        func font(_ size: CGFloat, _ least: CGFloat) -> CGFloat { max(isWide ? min(least, self.size.width * 0.034) : least, size * unit) * k }
         return VStack(alignment: .leading, spacing: 10 * unit) {
             if let caption = slide.caption {
                 Text(caption.title).font(.system(size: font(large ? 66 : 60, 24), weight: .semibold, design: .serif))
