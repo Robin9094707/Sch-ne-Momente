@@ -1,3 +1,4 @@
+import SwiftUI
 import Vision
 import XCTest
 @testable import SchoeneMomente
@@ -163,8 +164,9 @@ final class UpdateTests: XCTestCase {
                     var pixels = [UInt8](repeating: 0, count: w * h)
                     let c = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
                     c.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-                    let inner = (3..<h - 3).flatMap { y in (3..<w - 3).map { pixels[y * w + $0] } }
-                    XCTAssertGreaterThan(inner.min()!, 215, "\(kind) bei \(p), \(size)")
+                    var darkest: UInt8 = 255
+                    for y in 3..<(h - 3) { for x in 3..<(w - 3) { darkest = min(darkest, pixels[y * w + x]) } }
+                    XCTAssertGreaterThan(darkest, 215, "\(kind) bei \(p), \(size)")
                 }
             }
         }
