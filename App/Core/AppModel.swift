@@ -59,7 +59,7 @@ import SwiftUI
             self.veilTask?.cancel()
             self.veilTask = Task { await self.refreshVeil() }
         }
-        show.isAllowed = { [weak self] in self?.allows($0) ?? false }
+        show.isAllowed = { [weak self] a in self.map { $0.allows(a) && !$0.show.sessions.blocked.contains(a.localIdentifier) } ?? false }
         show.knownNames = { [people] in Array(Set(people.visiblePersons.compactMap(\.name))) }
         show.portraitPhotos = { [weak self] in await self?.portraitPhotos() }
         BackgroundWork.shared.nightJob = { [weak self] in await self?.begin(); await self?.index.finishOvernight() }
