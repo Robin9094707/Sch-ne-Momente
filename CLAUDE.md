@@ -42,10 +42,13 @@ iOS-27-App (SwiftUI, Swift 5 Modus, XcodeGen) zum Sideloaden. Was sie kann, steh
 
 ## Stand
 
-- **5.1.1**: Die Herkunftsprüfung blieb im Simulator bei 22 von 27 stehen, Ursache unbekannt. Jetzt mit Höchstzeit je Bild und eigener Warteschlange, der Lauf verlangt „offen 0“.
+- **5.1.1** (Build 26 ausgeliefert, geprüft als Build 27 mit gleichem App-Code, alle 42 Tests bestanden, Herkunft 27 von 27): Die Herkunftsprüfung blieb im Simulator bei 22 von 27 stehen, Ursache unbekannt. Jetzt mit Höchstzeit je Bild und eigener Warteschlange, der Lauf verlangt „offen 0“.
 - **5.1.0** (Build 25, alle 42 Tests bestanden): „Nur echte Kamerabilder“, fast gleiche Bilder nur einmal, besondere Folien ohne Wiederholungen (`composeSpecial`, `Spent`), neue Folie „Durch die Jahre“ in drei Gestalten (`YearsStage`), 4 Übergänge, 2 Stimmungen, 2 Fotoeffekte.
 - **5.0.1**: Fächer bleibt im Bild, im Ring verdeckt kein Kreis den großen.
 - **5.0.0** (Build 23, alle 40 Tests bestanden, Bilder angesehen): Glasstärke, Leistungsstufen, Platzhalter und Rückfragen, tägliche Ideen, neue Stile, Übergänge, Stimmungen und Abende, eigene Seite für das Fernsehbild.
+
+- Offen: Die Folie „Kino“ hat absichtlich schwarze Balken oben und unten (seit 3.0). Das widerspricht der Vorgabe oben, der Besitzer ist gefragt.
+- Im Simulator antworten einzelne `simctl`-Befehle manchmal nicht. Die Prüfung macht dann nach einer Höchstzeit weiter, das Bild der betroffenen Stelle kann fehlen oder die vorige Seite zeigen.
 
 ### Noch nicht am echten Gerät bestätigt
 
