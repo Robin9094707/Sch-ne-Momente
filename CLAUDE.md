@@ -24,9 +24,9 @@ iOS-27-App (SwiftUI, Swift 5 Modus, XcodeGen) zum Sideloaden. Was sie kann, steh
 
 ## Aufbau
 
-- `App/Core`: Regeln ohne Oberfläche. `AppModel` (Mitte von allem), `Veil` (wer gezeigt werden darf), `LayoutEngine`, `Search` (Satz zu Filter), `Meaning` (Schwellen der Beschreibungssuche), `Direction` (Übergänge, Effekte, Stimmung), `Models` (Einstellungen samt Migration, aktuell Version 5).
-- `App/Services`: `ShowEngine` (Regie und Vorrat), `Indexer`/`IndexCenter` (Analyse), `MeaningIndex` (CLIP und Vektoren), `SearchService`, `PeopleStore`, `FilmMaker`, `AwayPlayer` (Film fürs Weiterlaufen ohne App), `Viewer` (Einzelbild, auch am Fernseher).
-- `App/Views`: `Stage` (Folien und Fernsehbild), `Transitions`, `PlayerView` (Steuerung und Fernbedienung), `WishView` (Momente aus Worten, Gesichter antippen), `Showcase`, `HomeView`, `SettingsView`.
+- `App/Core`: Regeln ohne Oberfläche. `AppModel` (Mitte von allem), `Veil` (wer gezeigt werden darf), `LayoutEngine`, `Search` (Satz zu Filter), `Meaning` (Schwellen der Beschreibungssuche), `Direction` (Übergänge, Effekte, Stimmung), `Models` (Einstellungen samt Migration, aktuell Version 6), `Dialog` (Platzhalter für unbekannte Menschen, Rückfragen), `Look` (Farbwelt, Glas, Bewegung, fertige Abende).
+- `App/Services`: `ShowEngine` (Regie und Vorrat), `Indexer`/`IndexCenter` (Analyse), `MeaningIndex` (CLIP und Vektoren), `SearchService`, `Muse` (tägliche Ideen), `PeopleStore`, `FilmMaker`, `AwayPlayer` (Film fürs Weiterlaufen ohne App), `Viewer` (Einzelbild, auch am Fernseher).
+- `App/Views`: `Glass` (alles Glas läuft über `pane` und `glassButton`, nie `glassEffect` direkt), `AskViews`, `Stage` (Folien und Fernsehbild), `Transitions`, `PlayerView` (Steuerung und Fernbedienung), `WishView` (Momente aus Worten, Gesichter antippen), `Showcase`, `HomeView`, `SettingsView`.
 
 ## Stolperfallen
 
@@ -34,15 +34,19 @@ iOS-27-App (SwiftUI, Swift 5 Modus, XcodeGen) zum Sideloaden. Was sie kann, steh
 - Neue Fälle in `CollageStyle`, `SlideTransition` oder `ShowSource`: alle `switch` ergänzen, Einstellungen migrieren, Test dazu. Übergänge müssen am Ende vollständig decken (`testTransitionsEndFullyCovered`).
 - `repeatForever` mit `withAnimation` erfasst auch Größe und Lage. Für Dauerbewegungen `TimelineView` nehmen.
 - iOS hält die Fernsehbühne an, sobald die App verlassen wird. Nur ein fertiger Film darf per AirPlay weiterlaufen.
+- Dauerbewegung in der App nur bei „Volle Pracht“ (`Look.shared.motion`): Sie zwingt iOS, das Glas darüber ständig neu zu rechnen.
+- Neue Übergänge mit `PaintedMask` müssen auch kurz vor Schluss (0,991) schon decken, das wird geprüft.
+- `SearchParser` lässt sich unter Linux mit kleinen Attrappen für `Topic`, `Titled` und `Program` übersetzen und mit den Tests prüfen. Hilfsfunktionen, die ein `inout` bekommen, dürfen es nicht zusätzlich über eine Closure verändern (Absturz).
 - Beschreibungssuche: sicher ab 0,045 über dem Neutralwert, unsicher ab 0,028.
 
 ## Stand
 
-- **4.0.2 (Build 21)** ist gebaut und ausgeliefert. Bei Abgabe lief die Simulatorprüfung noch (Lauf 52106981674): Ergebnis und Bilder ansehen, besonders `tv-fan` und `6-gesichter`.
-- 4.0.1 (Build 19) hat alle 35 Tests bestanden.
+- **5.0.0**: Glasstärke, Leistungsstufen, Platzhalter und Rückfragen, tägliche Ideen, neue Stile, Übergänge, Stimmungen und Abende, eigene Seite für das Fernsehbild.
+- 4.0.1 (Build 19) hat alle damaligen Tests bestanden. Die Prüfung von 4.0.2 wurde für 5.0 abgebrochen, alles daraus wird dort mitgeprüft.
 
 ### Noch nicht am echten Gerät bestätigt
 
 - Weiterlaufen ohne App auf einem echten Fernseher.
 - Ob der gemeldete Animationsfehler im Feld von „Momente aus Worten“ mit 4.0.1 weg ist.
 - Gesichter antippen mit echten Gesichtern (die Testbilder enthalten keine), Bildtexte der KI, große iCloud-Mediatheken, Klang der Musikstücke.
+- Rückfrage „Wer ist deine Mama?“ mit echten Gesichtern, spürbare Leistung auf echten Geräten, alle neuen Fernseh-Einblendungen auf einem echten Fernseher.
