@@ -2,7 +2,7 @@ import Foundation
 
 /// Übergänge zwischen zwei Folien. Die neue Folie legt sich immer über die alte – so entsteht nie eine schwarze Lücke.
 enum SlideTransition: String, Codable, Titled {
-    case fade, zoom, slide, iris, blur, flip, wipe, light, blinds, drop
+    case fade, zoom, slide, iris, blur, flip, wipe, light, blinds, drop, heart, tiles, curtain
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -16,12 +16,15 @@ enum SlideTransition: String, Codable, Titled {
         case .light: "Lichtblitz"
         case .blinds: "Lamellen"
         case .drop: "Fallen lassen"
+        case .heart: "Herzblende"
+        case .tiles: "Kacheln"
+        case .curtain: "Vorhang"
         }
     }
     var duration: Double {
         switch self {
         case .fade, .blur: 1.8
-        case .iris, .wipe, .light: 1.5
+        case .iris, .wipe, .light, .heart, .tiles, .curtain: 1.5
         case .zoom, .flip, .blinds: 1.3
         case .slide, .drop: 1.1
         }
@@ -30,11 +33,11 @@ enum SlideTransition: String, Codable, Titled {
     static func matching(_ mood: Mood) -> [SlideTransition] {
         switch mood {
         case .calm: [.fade, .blur, .wipe]
-        case .joyful: [.slide, .drop, .blinds, .zoom]
-        case .romantic: [.blur, .light, .fade, .iris]
+        case .joyful: [.slide, .drop, .blinds, .zoom, .tiles]
+        case .romantic: [.blur, .light, .fade, .heart]
         case .adventure: [.zoom, .slide, .wipe, .flip]
-        case .festive: [.light, .iris, .drop, .blinds]
-        case .nostalgic: [.fade, .iris, .flip, .light]
+        case .festive: [.light, .iris, .curtain, .tiles]
+        case .nostalgic: [.fade, .iris, .flip, .curtain]
         }
     }
 }

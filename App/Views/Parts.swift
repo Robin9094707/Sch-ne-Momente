@@ -15,6 +15,7 @@ struct AssetImage: View {
                 if let item { PhotoCell(item: item, size: g.size, radius: 0, zoom: 1).transition(.opacity) }
             }
         }
+        .clipped()
         .task(id: asset?.localIdentifier) {
             guard let asset, item?.id != asset.localIdentifier, let r = await ImageLoader.shared.load(asset, maxPixel: pixel) else { return }
             withAnimation(.smooth(duration: 0.5)) { item = SlideItem(asset: asset, image: r.image, focus: model.index.insights[asset.localIdentifier]?.focus) }

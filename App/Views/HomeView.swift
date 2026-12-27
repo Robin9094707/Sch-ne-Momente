@@ -13,9 +13,10 @@ struct MainView: View {
             Tab("Personen", systemImage: "person.2.fill", value: AppModel.Tab.people) { PeopleView() }
             Tab("Entdecken", systemImage: "square.grid.2x2.fill", value: AppModel.Tab.discover) { DiscoverView() }
             Tab("Einstellungen", systemImage: "slider.horizontal.3", value: AppModel.Tab.settings) { SettingsView() }
+            Tab("Suchen", systemImage: "magnifyingglass", value: AppModel.Tab.search, role: .search) { SearchView() }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: ProgressPill.isNeeded(model)) { ProgressPill() }
+        .tabViewBottomAccessory(isEnabled: isRemoteHidden || ProgressPill.isNeeded(model)) { if isRemoteHidden { NowPlayingPill() } else { ProgressPill() } }
         .confirmationDialog(model.choice?.title ?? "", isPresented: Binding(get: { model.choice != nil }, set: { if !$0 { model.choice = nil } }), titleVisibility: .visible, presenting: model.choice) { c in
             Button("Weiterschauen") { Task { await model.play(c.source, title: c.title) } }
             Button("Von vorne beginnen") { Task { await model.play(c.source, title: c.title, fresh: true) } }
@@ -28,6 +29,28 @@ struct MainView: View {
             await model.discover.refresh(model.index.insights)
         }
     }
+
+    private var isRemoteHidden: Bool { model.show.isActive && model.isRemoteHidden }
+}
+
+/// Was gerade auf dem Fernseher läuft, während du in der App stöberst.
+struct NowPlayingPill: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let show = model.show
+        HStack(spacing: 12) {
+            if let item = show.current?.items.first { PhotoCell(item: item, size: CGSize(width: 34, height: 34), radius: 8, zoom: 1) } else { Image(systemName: "play.tv.fill").foregroundStyle(Theme.gold) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(show.current?.label.text ?? "").font(.footnote.weight(.semibold))
+                Text("Auf dem Fernseher").font(.caption2).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button { show.togglePause() } label: { Image(systemName: show.isPaused ? "play.fill" : "pause.fill").frame(width: 32, height: 32) }.accessibilityLabel(show.isPaused ? "Weiter" : "Pause")
+            Button { show.next() } label: { Image(systemName: "forward.fill").frame(width: 32, height: 32) }.accessibilityLabel("Nächste Folie")
+        }
+        .buttonStyle(.plain).lineLimit(1).padding(.horizontal, 14).contentShape(.rect)
+        .onTapGesture { withAnimation(.smooth) { model.isRemoteHidden = false } }
+    }
 }
 
 // MARK: Heute
@@ -35,25 +58,31 @@ struct MainView: View {
 struct TodayView: View {
     @Environment(AppModel.self) private var model
     @State private var showAirPlay = false
+    @Namespace private var space
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 34) {
+                VStack(alignment: .leading, spacing: 36) {
                     hero
                     if model.access == .limited { limitedHint }
                     if !model.show.sessions.sessions.isEmpty { continueRow }
+                    programs
                     peopleRow
-                    if let today = model.discover.today { todayCard(today) }
+                    let trips = model.discover.trips.filter { !$0.title.isEmpty }
+                    if !trips.isEmpty { trip(trips) }
                     if !model.discover.topics.isEmpty { row("Deine Themen", model.discover.topics) }
                     let places = model.discover.places.filter { !$0.title.isEmpty }
                     if !places.isEmpty { row("Orte, an denen ihr wart", Array(places.prefix(10))) }
                     if !model.discover.years.isEmpty { row("Jahr für Jahr", model.discover.years) }
+                    if model.discover.numbers.photos > 0 { numbers }
                 }
                 .padding(.bottom, 40)
             }
+            .scrollIndicators(.hidden)
             .ignoresSafeArea(edges: .top)
             .background { AmbientBackground() }
+            .showcases(space)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showAirPlay = true } label: { Image(systemName: model.tv == nil ? "airplay.video" : "tv.badge.checkmark") }.accessibilityLabel("Fernseher verbinden")
@@ -64,25 +93,32 @@ struct TodayView: View {
     }
 
     private var hero: some View {
-        ZStack(alignment: .bottomLeading) {
-            HeroCarousel(assets: model.discover.hero)
-            LinearGradient(stops: [.init(color: .black.opacity(0.35), location: 0), .init(color: .clear, location: 0.3), .init(color: .black.opacity(0.8), location: 1)], startPoint: .top, endPoint: .bottom)
+        let pick = model.discover.highlight
+        return ZStack(alignment: .bottomLeading) {
+            Group {
+                if let cover = pick?.cover { AssetImage(asset: cover, pixel: 1600).id(cover.localIdentifier) } else { HeroCarousel(assets: model.discover.hero) }
+            }
+            .visualEffect { v, g in
+                // Zieht man die Seite nach unten, wächst das Titelbild mit.
+                let pull = max(0, g.frame(in: .scrollView).minY)
+                return v.scaleEffect(1 + pull / max(1, g.size.height), anchor: .bottom)
+            }
+            LinearGradient(stops: [.init(color: .black.opacity(0.4), location: 0), .init(color: .clear, location: 0.28), .init(color: .clear, location: 0.45), .init(color: .black.opacity(0.88), location: 1)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 14) {
-                Text(greeting).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.gold)
-                Text("Schöne Momente").font(.system(size: 42, weight: .semibold, design: .serif)).minimumScaleFactor(0.7).lineLimit(1)
+                Text(pick == nil ? greeting : model.discover.today != nil ? "An diesem Tag" : "Heute für dich").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.gold)
+                Text(pick.map { model.discover.today != nil ? "Vor Jahren, genau heute" : $0.title } ?? "Schöne Momente").font(.system(size: 44, weight: .semibold, design: .serif)).minimumScaleFactor(0.6).lineLimit(2)
                 HStack(spacing: 12) {
-                    Button { model.open(.all, title: "Alle Momente") } label: {
-                        Label(model.tv == nil ? "Abspielen" : "Auf dem Fernseher", systemImage: model.tv == nil ? "play.fill" : "play.tv.fill").font(.headline).foregroundStyle(.black).padding(.horizontal, 10).frame(height: 30)
+                    Button { if let pick { model.open(pick.source, title: pick.title) } else { model.open(.all, title: "Alle Momente") } } label: {
+                        Label(model.tv == nil ? "Abspielen" : "Auf dem Fernseher", systemImage: model.tv == nil ? "play.fill" : "play.tv.fill").font(.headline).foregroundStyle(.black).padding(.horizontal, 10).frame(height: 32)
                     }
                     .buttonStyle(.glassProminent)
-                    Button { model.open(.favorites, title: "Lieblingsbilder") } label: { Label("Favoriten", systemImage: "heart.fill").font(.headline).padding(.horizontal, 4).frame(height: 30) }.buttonStyle(.glass)
+                    Button { model.surprise() } label: { Label("Überraschen", systemImage: "dice.fill").font(.headline).padding(.horizontal, 4).frame(height: 32) }.buttonStyle(.glass)
                 }
                 .disabled(model.isPreparing)
             }
-            .foregroundStyle(.white).padding(22)
+            .foregroundStyle(.white).shadow(color: .black.opacity(0.35), radius: 10).padding(22)
         }
-        .containerRelativeFrame(.vertical) { h, _ in min(620, h * 0.62) }
-        .clipShape(.rect(bottomLeadingRadius: 36, bottomTrailingRadius: 36, style: .continuous))
+        .containerRelativeFrame(.vertical) { h, _ in min(680, h * 0.68) }
     }
 
     private var greeting: String {
@@ -114,6 +150,32 @@ struct TodayView: View {
         }
     }
 
+    private var programs: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle("Wonach ist euch heute?")
+            ScrollView(.horizontal) {
+                HStack(spacing: 14) {
+                    ForEach(Program.allCases) { p in
+                        Button { Task { await model.play(.all, title: p.title, program: p) } } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Image(systemName: p.symbol).font(.title2).frame(height: 30)
+                                Spacer()
+                                Text(p.title).font(.system(.headline, design: .serif))
+                                Text(p.detail).font(.caption).opacity(0.85).lineLimit(2).multilineTextAlignment(.leading)
+                            }
+                            .foregroundStyle(.white).padding(16).frame(width: 164, height: 150, alignment: .leading)
+                            .background(LinearGradient(colors: p.colors, startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: 28, style: .continuous))
+                            .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(LinearGradient(colors: [.white.opacity(0.4), .white.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing)) }
+                        }
+                        .buttonStyle(PressStyle()).disabled(model.isPreparing)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
     @ViewBuilder private var peopleRow: some View {
         let persons = model.people.persons.prefix(12)
         if !persons.isEmpty {
@@ -122,7 +184,7 @@ struct TodayView: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 18) {
                         ForEach(persons) { p in
-                            Button { model.open(.people([p.id], together: false), title: p.name ?? "Ein Lieblingsmensch") } label: { PersonBadge(person: p, isOn: false, size: 82) }
+                            NavigationLink(value: Showcase(source: .people([p.id], together: false), title: p.name ?? "Ein Lieblingsmensch", origin: "heute")) { PersonBadge(person: p, isOn: false, size: 82) }
                                 .buttonStyle(PressStyle()).task { await model.people.loadPortrait(p) }
                         }
                     }
@@ -133,33 +195,52 @@ struct TodayView: View {
         }
     }
 
-    private func todayCard(_ c: Discover.Collection) -> some View {
-        Button { model.open(c.source, title: c.title) } label: {
-            CoverCard(title: "An diesem Tag", detail: "\(c.count.formatted()) Bilder aus früheren Jahren", symbol: "calendar.badge.clock", asset: c.cover, width: nil, height: 230)
+    private func trip(_ list: [Discover.Collection]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle("Eure Reisen", "Von selbst erkannt aus Orten und Tagen.")
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 14) { ForEach(list) { CollectionLink(collection: $0, space: space, origin: "reise", width: 286, height: 196) } }.scrollTargetLayout().padding(.horizontal, 20)
+            }
+            .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden)
         }
-        .buttonStyle(PressStyle()).padding(.horizontal, 20)
     }
 
     private func row(_ title: String, _ list: [Discover.Collection]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionTitle(title)
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 14) { ForEach(list) { CollectionButton(collection: $0) } }.padding(.horizontal, 20)
-            }
-            .scrollIndicators(.hidden)
+            ScrollView(.horizontal) { LazyHStack(spacing: 14) { ForEach(list) { CollectionLink(collection: $0, space: space, origin: title) } }.padding(.horizontal, 20) }.scrollIndicators(.hidden)
         }
+    }
+
+    private var numbers: some View {
+        NavigationLink { NumbersView() } label: {
+            HStack(spacing: 16) {
+                Image(systemName: "chart.bar.xaxis").font(.title2).foregroundStyle(Theme.gold)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Deine Mediathek in Zahlen").font(.headline)
+                    Text("\(model.discover.numbers.photos.formatted()) Fotos, \(model.discover.numbers.videos.formatted()) Videos").font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(20).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+        }
+        .buttonStyle(.plain).padding(.horizontal, 20)
     }
 }
 
-struct CollectionButton: View {
-    @Environment(AppModel.self) private var model
+struct CollectionLink: View {
     let collection: Discover.Collection
+    let space: Namespace.ID
+    let origin: String
     var width: CGFloat? = 168
+    var height: CGFloat = 214
     var body: some View {
-        Button { model.open(collection.source, title: collection.title) } label: {
-            CoverCard(title: collection.title.isEmpty ? "Ort wird bestimmt …" : collection.title, detail: "\(collection.count.formatted()) Bilder", symbol: collection.symbol, asset: collection.cover, width: width)
+        let target = Showcase(source: collection.source, title: collection.title, origin: origin)
+        NavigationLink(value: target) {
+            CoverCard(title: collection.title.isEmpty ? "Ort wird bestimmt …" : collection.title, detail: "\(collection.count.formatted()) Bilder", symbol: collection.symbol, asset: collection.cover, width: width, height: height)
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(PressStyle()).matchedTransitionSource(id: target, in: space)
     }
 }
 
@@ -195,7 +276,7 @@ struct PeopleView: View {
                                 .onTapGesture { withAnimation(.bouncy) { if store.selection.contains(person.id) { store.selection.remove(person.id) } else { store.selection.insert(person.id) } } }
                                 .contextMenu {
                                     Button("Name ändern", systemImage: "pencil") { newName = person.name ?? ""; renaming = person }
-                                    Button("Sofort abspielen", systemImage: "play") { model.open(.people([person.id], together: false), title: person.name ?? "Ein Lieblingsmensch") }
+                                    Button("Sofort abspielen", systemImage: "play") { Task { await model.play(.people([person.id], together: false), title: person.name ?? "Ein Lieblingsmensch") } }
                                 }
                                 .task { await store.loadPortrait(person) }
                         }
@@ -281,14 +362,17 @@ struct DiscoverView: View {
     @Environment(AppModel.self) private var model
     @State private var showPicker = false
     @State private var pickerItems: [PhotosPickerItem] = []
+    @Namespace private var space
     private let columns = [GridItem(.adaptive(minimum: 155), spacing: 14)]
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 32) {
+                VStack(alignment: .leading, spacing: 34) {
                     GlassEffectContainer(spacing: 12) {
-                        HStack(spacing: 12) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+                            NavigationLink(value: Showcase(source: .favorites, title: "Lieblingsbilder", origin: "kachel")) { tile("Favoriten", "heart.fill") }
+                            NavigationLink(value: Showcase(source: .search("Videos"), title: "Videos", origin: "kachel")) { tile("Videos", "video.fill") }
                             NavigationLink { AlbumList() } label: { tile("Alben", "rectangle.stack.fill") }
                             Button { showPicker = true } label: { tile("Selbst wählen", "hand.tap.fill") }
                         }
@@ -296,6 +380,7 @@ struct DiscoverView: View {
                     }
                     .padding(.horizontal, 20)
                     if !model.discover.places.isEmpty { places }
+                    if !model.discover.trips.isEmpty { grid("Reisen", model.discover.trips) }
                     if !model.discover.topics.isEmpty { grid("Themen", model.discover.topics) } else if model.index.isWorking {
                         SectionTitle("Themen", "Entstehen von selbst, während deine Fotos entdeckt werden.")
                     }
@@ -305,6 +390,7 @@ struct DiscoverView: View {
             }
             .background { AmbientBackground() }
             .navigationTitle("Entdecken")
+            .showcases(space)
         }
         .photosPicker(isPresented: $showPicker, selection: $pickerItems, maxSelectionCount: nil, matching: .any(of: [.images, .videos]), photoLibrary: .shared())
         .onChange(of: pickerItems) {
@@ -316,13 +402,14 @@ struct DiscoverView: View {
     }
 
     private func tile(_ title: String, _ symbol: String) -> some View {
-        Label(title, systemImage: symbol).font(.headline).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity).frame(height: 56).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+        HStack(spacing: 10) { Image(systemName: symbol).foregroundStyle(Theme.gold); Text(title).lineLimit(1).minimumScaleFactor(0.7); Spacer(minLength: 0) }
+            .font(.headline).padding(.horizontal, 16).frame(maxWidth: .infinity).frame(height: 56).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
     }
 
     private func grid(_ title: String, _ list: [Discover.Collection]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionTitle(title)
-            LazyVGrid(columns: columns, spacing: 14) { ForEach(list) { CollectionButton(collection: $0, width: nil) } }.padding(.horizontal, 20)
+            LazyVGrid(columns: columns, spacing: 14) { ForEach(list) { CollectionLink(collection: $0, space: space, origin: title, width: nil) } }.padding(.horizontal, 20)
         }
     }
 
@@ -333,7 +420,7 @@ struct DiscoverView: View {
                 ForEach(model.discover.places) { p in
                     if let c = p.coordinate {
                         Annotation(p.title.components(separatedBy: ",")[0], coordinate: c) {
-                            Button { model.open(p.source, title: p.title) } label: {
+                            NavigationLink(value: Showcase(source: p.source, title: p.title, origin: "karte")) {
                                 AssetImage(asset: p.cover, pixel: 200).frame(width: 52, height: 52).clipShape(.circle).overlay { Circle().strokeBorder(.white, lineWidth: 2.5) }.shadow(radius: 5)
                             }
                             .buttonStyle(PressStyle()).accessibilityLabel(p.title)
@@ -343,20 +430,20 @@ struct DiscoverView: View {
             }
             .mapStyle(.imagery(elevation: .realistic))
             .frame(height: 340).clipShape(.rect(cornerRadius: 30, style: .continuous)).padding(.horizontal, 20)
-            ScrollView(.horizontal) { LazyHStack(spacing: 14) { ForEach(model.discover.places) { CollectionButton(collection: $0) } }.padding(.horizontal, 20) }.scrollIndicators(.hidden)
+            ScrollView(.horizontal) { LazyHStack(spacing: 14) { ForEach(model.discover.places) { CollectionLink(collection: $0, space: space, origin: "orte") } }.padding(.horizontal, 20) }.scrollIndicators(.hidden)
         }
     }
 }
 
 struct AlbumList: View {
-    @Environment(AppModel.self) private var model
     @State private var albums: [PhotoLibrary.Album]?
 
     var body: some View {
         List(albums ?? []) { album in
-            Button { model.open(.album(album.id), title: album.title) } label: { LabeledContent(album.title, value: album.count.formatted()) }.foregroundStyle(.primary)
+            NavigationLink(value: Showcase(source: .album(album.id), title: album.title, origin: "album")) { LabeledContent(album.title, value: album.count.formatted()) }
         }
         .overlay { if albums == nil { ProgressView() } }
+        .scrollContentBackground(.hidden).background { AmbientBackground() }
         .navigationTitle("Alben").navigationBarTitleDisplayMode(.inline)
         .task { albums = await PhotoLibrary.albums() }
     }

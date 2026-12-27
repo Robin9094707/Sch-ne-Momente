@@ -104,6 +104,24 @@ final class ImageLoader: @unchecked Sendable {
         }
     }
 
+    /// Der bewegte Teil eines Live-Fotos.
+    func livePhoto(_ asset: PHAsset) async -> AVURLAsset? {
+        guard let part = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .pairedVideo }) else { return nil }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "live", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Nur die letzten Filmchen behalten.
+        let old = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []).sorted { ((try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast) > ((try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast) }
+        old.dropFirst(12).forEach { try? FileManager.default.removeItem(at: $0) }
+        let url = folder.appending(path: UUID().uuidString + ".mov"), o = PHAssetResourceRequestOptions()
+        o.isNetworkAccessAllowed = true
+        let ok = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            let once = Once(c)
+            PHAssetResourceManager.default().writeData(for: part, toFile: url, options: o) { once.resume($0 == nil) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 7) { once.resume(false) }
+        }
+        return ok ? AVURLAsset(url: url) : nil
+    }
+
     /// Kameradaten – nur wenn das Original bereits auf dem Gerät liegt.
     func camera(of asset: PHAsset) async -> String? {
         let o = PHImageRequestOptions()

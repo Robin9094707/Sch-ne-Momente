@@ -86,4 +86,69 @@ final class UpdateTests: XCTestCase {
         print("Unbekannte Bezeichner: \(unknown)")
         XCTAssertTrue(dead.isEmpty, "\(dead)")
     }
+
+    private let library = (people: [(id: "p1", name: "Testperson")], places: [(id: "c1", name: "Barcelona, Spanien"), (id: "c2", name: "Sevilla, Spanien")])
+    private func day(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 12) -> Date { Calendar.current.date(from: DateComponents(year: y, month: m, day: d, hour: h))! }
+
+    func testSearchUnderstandsGerman() {
+        let now = day(2026, 5, 10)
+        let f = SearchParser.parse("Strand mit Testperson im Sommer 2021 in Barcelona", people: library.people, places: library.places, now: now)
+        XCTAssertEqual(f.people, ["p1"]); XCTAssertEqual(f.places, ["c1"]); XCTAssertEqual(f.years, [2021]); XCTAssertEqual(f.months, [6, 7, 8]); XCTAssertEqual(f.labels.count, 1); XCTAssertTrue(f.unknown.isEmpty)
+        XCTAssertEqual(SearchParser.parse("Spanien", people: [], places: library.places).places, ["c1", "c2"])
+        XCTAssertEqual(SearchParser.parse("letztes Jahr", people: [], places: [], now: now).years, [2025])
+        let summer = SearchParser.parse("letzten Sommer", people: [], places: [], now: now); XCTAssertEqual(summer.years, [2025]); XCTAssertEqual(summer.months, [6, 7, 8])
+        XCTAssertEqual(SearchParser.parse("2018 bis 2020", people: [], places: []).years, [2018, 2019, 2020])
+        XCTAssertEqual(SearchParser.parse("Hunde", people: [], places: []).labels, [["dog"]])
+        XCTAssertEqual(SearchParser.parse("Xylofix", people: [], places: []).unknown, ["xylofix"])
+        XCTAssertTrue(SearchParser.parse("Videos", people: [], places: []).onlyVideos)
+    }
+
+    func testSearchFilters() {
+        let f = SearchParser.parse("Kuchen März", people: [], places: [])
+        XCTAssertTrue(f.matches(.init(date: day(2020, 3, 2), tags: ["cake"])))
+        XCTAssertFalse(f.matches(.init(date: day(2020, 4, 2), tags: ["cake"]))); XCTAssertFalse(f.matches(.init(date: day(2020, 3, 2), tags: ["dog"])))
+        XCTAssertTrue(SearchParser.parse("Weihnachten", people: [], places: []).matches(.init(date: day(2019, 12, 24))))
+    }
+
+    func testSearchWordsExistInVision() throws {
+        let known = Set(try VNClassifyImageRequest().supportedIdentifiers())
+        print("Unbekannte Suchmotive: \(Set(SearchParser.words.values.flatMap { $0 }).subtracting(known).sorted())")
+        let dead = SearchParser.words.filter { known.isDisjoint(with: $0.value) }.keys.sorted()
+        print("Unbekannte Suchwörter: \(dead)")
+        XCTAssertLessThan(dead.count, 25)
+    }
+
+    func testTripsAreFoundAwayFromHome() {
+        var shots = (0..<40).map { Trips.Shot(date: day(2021, 1, 1).addingTimeInterval(Double($0) * 86400), latitude: 48.1, longitude: 11.6) }
+        shots += (0..<12).map { Trips.Shot(date: day(2021, 6, 1).addingTimeInterval(Double($0) * 6 * 3600), latitude: 41.4, longitude: 2.2) }
+        shots.append(.init(date: day(2021, 6, 20), latitude: 48.1, longitude: 11.6))
+        let trips = Trips.find(shots)
+        XCTAssertEqual(trips.count, 1); XCTAssertEqual(trips.first?.range, 40...51); XCTAssertEqual(trips.first?.kilometers ?? 0, 1050, accuracy: 80)
+    }
+
+    func testQuizIsFair() {
+        var r = SeededRandom(1)
+        for y in 2000...2026 { let q = Quiz.year(y, now: 2026, using: &r); XCTAssertEqual(q.options.count, 3); XCTAssertEqual(q.options[q.answer], String(y)); XCTAssertEqual(Set(q.options).count, 3); XCTAssertFalse(q.options.contains { Int($0)! > 2026 }) }
+        XCTAssertNil(Quiz.place("Rom", others: ["Rom", "Paris"], using: &r)); XCTAssertEqual(Quiz.place("Rom", others: ["Paris", "Wien"], using: &r).map { $0.options[$0.answer] }, "Rom")
+    }
+
+    func testProgramsKeepOwnSettings() {
+        var mine = ShowSettings(); mine.ai = .gemma; mine.voice = .you
+        for p in Program.allCases { let s = p.applied(to: mine); XCTAssertEqual(s.ai, .gemma); XCTAssertEqual(s.voice, .you); XCTAssertFalse(s.styles.isEmpty); XCTAssertFalse(s.transitions.isEmpty) }
+    }
+
+    func testNewStylesArriveForOldUsers() {
+        let old = #"{"styles":["mosaic","hero","prints","editorial","film","gallery"],"transitions":["fade"]}"#
+        let s = ShowSettings.decode(Data(old.utf8)); XCTAssertEqual(s.styles, Set(CollageStyle.allCases)); XCTAssertEqual(s.transitions, [.fade])
+    }
+
+    func testRemindersOnlyOnRealAnniversaries() {
+        let plan = Reminders.plan([day(2020, 6, 16), day(2021, 6, 16), day(2022, 6, 16), day(2020, 6, 17)], now: day(2026, 6, 15), days: 5)
+        XCTAssertEqual(plan.count, 1); XCTAssertEqual(plan.first?.count, 3); XCTAssertEqual(plan.first?.years, 6)
+    }
+
+    @MainActor func testUpcomingIsPreparedOnce() {
+        XCTAssertEqual(Slide(content: .title(TitleCard(title: "a", subtitle: ""))).duration(20), 4)
+        XCTAssertTrue(Evening.auto.isOn(hour: 22)); XCTAssertFalse(Evening.auto.isOn(hour: 12))
+    }
 }

@@ -4,26 +4,65 @@ import SwiftUI
 
 /// Die Leinwand – identisch auf iPhone, iPad und Fernseher, passt sich jeder Form an.
 struct StageView: View {
+    enum Role { case device, tv, preview }
     let show: ShowEngine
-    /// Kleine Vorschau auf dem iPhone, während der Fernseher läuft: stumm und ohne zweite Karte.
-    var isPreview = false
+    var role = Role.device
 
     var body: some View {
+        let settings = role == .tv ? tuned : show.live
         GeometryReader { geo in
             ZStack {
                 Color.black
-                ForEach([show.outgoing, show.current].compactMap { $0 }) { slide in
-                    StageLayer(kind: slide.transition) {
-                        SlideView(slide: slide, size: geo.size, settings: show.settings, isPreview: isPreview, isPaused: show.isPaused || slide.id != show.current?.id)
+                ForEach(layers) { slide in
+                    let isCurrent = slide.id == show.current?.id, waits = slide.id == show.upcoming?.id && !isCurrent
+                    StageLayer(kind: slide.transition, isLive: !waits) {
+                        SlideView(slide: slide, size: geo.size, settings: settings, isPreview: role == .preview, isPaused: show.isPaused || !isCurrent, isLive: !waits,
+                                  onPick: role == .device ? { show.answer($0) } : nil)
                     }
                     .transition(.identity)
-                    .zIndex(Double(slide.order))
+                    .zIndex(waits ? -1 : Double(slide.order))
                 }
-                if show.settings.showClock, !isPreview, show.current != nil { ClockView(size: geo.size).zIndex(.greatestFiniteMagnitude) }
             }
+            .scaleEffect(show.lens.scale, anchor: show.lens.anchor)
+            .animation(.interactiveSpring(duration: 0.35), value: show.lens)
+            if settings.evening.isOn() { Color(red: 0.55, green: 0.25, blue: 0.05).opacity(0.22).blendMode(.multiply); Color.black.opacity(0.18) }
+            if settings.showClock, role != .preview, show.current != nil { ClockView(size: geo.size) }
+            ReactionsView(reactions: show.reactions)
         }
         .clipped()
+        .scaleEffect(role == .tv ? 1 - settings.tvMargin * 2 : 1)
+        .background(.black)
         .ignoresSafeArea()
+    }
+
+    private var tuned: ShowSettings { var s = show.live; s.textSize = s.tvTextSize; return s }
+
+    /// Die Vorschau auf dem iPhone baut nichts vorab auf, das schont den Akku.
+    private var layers: [Slide] {
+        var seen: Set<UUID> = []
+        return [show.outgoing, show.current, role == .preview ? nil : show.upcoming].compactMap { $0 }.filter { seen.insert($0.id).inserted }
+    }
+}
+
+/// Herzen und Konfetti, die vom Handy auf den Fernseher fliegen.
+private struct ReactionsView: View {
+    let reactions: [ShowEngine.Reaction]
+    var body: some View {
+        if !reactions.isEmpty {
+            TimelineView(.animation) { time in
+                Canvas { c, size in
+                    let unit = sqrt(size.width * size.height) / 1440
+                    for r in reactions {
+                        let t = time.date.timeIntervalSince(r.start) / 4.2
+                        guard t >= 0, t < 1 else { continue }
+                        var layer = c
+                        layer.opacity = min(1, (1 - t) * 2.5)
+                        layer.draw(Text(r.symbol).font(.system(size: max(34, 84 * unit))), at: CGPoint(x: (r.x + sin(t * 7 + r.x * 20) * 0.025) * size.width, y: size.height * (1.05 - t * 0.95)))
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+        }
     }
 }
 
@@ -47,6 +86,9 @@ struct SlideView: View {
     var settings = ShowSettings()
     var isPreview = false
     var isPaused = false
+    /// Erst wenn die Folie sichtbar wird, beginnen Bewegung, Kartenflug und Film.
+    var isLive = true
+    var onPick: ((Int) -> Void)?
     /// Für das Sichern als Bild: alles sofort im Endzustand.
     var isStill = false
 
@@ -70,24 +112,44 @@ struct SlideView: View {
                 case .editorial: editorial
                 case .film: film
                 case .gallery: gallery
+                case .postcard: postcard
+                case .carousel: carousel
+                case .cinema: cinema
                 }
-            case .place(let card): PlaceFlight(card: card, size: size, poster: slide.miniMap, isLive: !isPreview && !isStill)
+            case .place(let card): PlaceFlight(card: card, size: size, poster: slide.miniMap, isShown: !isPreview && !isStill, isLive: isLive)
             case .clip(let clip):
                 backdrop
                 clipStage(clip)
+            case .title(let card): titleCard(card)
+            case .quiz(let quiz):
+                backdrop
+                quizStage(quiz)
+            case .compare(let a, let b):
+                backdrop
+                compareStage(a, b)
             }
             if let a = slide.atmosphere, !isPreview { AtmosphereView(kind: a, seed: slide.seed, isStill: isStill) }
             if slide.showsInfo, hasOverlay { overlayInfo }
         }
         .frame(width: size.width, height: size.height)
         .clipped()
-        .onAppear {
-            withAnimation(.smooth(duration: 1.3)) { arrived = true }
-            withAnimation(.easeInOut(duration: slide.duration(settings.duration) + 4)) { drifting = true }
-        }
+        .onAppear { if isLive { begin() } }
+        .onChange(of: isLive) { if isLive { begin() } }
     }
 
-    private var hasOverlay: Bool { if case .place = slide.content { false } else { slide.style != .editorial } }
+    private func begin() {
+        guard !arrived else { return }
+        withAnimation(.smooth(duration: 1.6)) { arrived = true }
+        withAnimation(.easeInOut(duration: slide.duration(settings.duration) + 4)) { drifting = true }
+    }
+
+    private var hasOverlay: Bool {
+        switch slide.content {
+        case .place, .title, .quiz, .compare: false
+        case .clip: true
+        case .photos(let s): ![.editorial, .postcard, .cinema].contains(s)
+        }
+    }
     private func drift(_ amount: CGFloat) -> CGFloat { drifting ? 1 + amount * settings.zoom : 1 }
 
     private var backdrop: some View {
@@ -108,7 +170,13 @@ struct SlideView: View {
     @ViewBuilder private var hero: some View {
         if let item = slide.items.first {
             let ratio = item.aspect / (size.width / size.height), keep = min(ratio, 1 / ratio)
-            if keep > 0.62 {
+            if item.aspect > 2.1, ratio > 1.15 {
+                // Panorama: einmal langsam daran entlangfahren.
+                let width = size.height * item.aspect, travel = max(0, width - size.width)
+                Image(uiImage: item.image).resizable().interpolation(.high).frame(width: width, height: size.height)
+                    .offset(x: isStill ? 0 : drifting ? -travel / 2 : travel / 2)
+                    .frame(width: size.width, height: size.height).clipped()
+            } else if keep > 0.62 {
                 ZStack {
                     PhotoCell(item: item, size: size, radius: 0, zoom: drift(0.1))
                     // Tiefeneffekt: Das Motiv kommt etwas schneller näher als der Hintergrund.
@@ -135,10 +203,10 @@ struct SlideView: View {
                 let r = rects[i], fromLeft = r.midX < area.width / 2
                 PhotoCell(item: item, size: r.size, radius: radius, zoom: drift(0.09))
                     .shadow(color: .black.opacity(0.35), radius: 14 * unit, y: 6 * unit)
-                    .opacity(shown ? 1 : 0)
-                    .scaleEffect(shown ? 1 : 0.92)
-                    .offset(x: shown ? 0 : (fromLeft ? -40 : 40) * unit, y: shown ? 0 : 50 * unit)
-                    .animation(.smooth(duration: 1.3).delay(Double(i) * 0.14), value: arrived)
+                    // Die Fotos sind vom ersten Moment an da, sie rücken nur sanft an ihren Platz.
+                    .scaleEffect(shown ? 1 : 0.955)
+                    .offset(x: shown ? 0 : (fromLeft ? -16 : 16) * unit, y: shown ? 0 : 18 * unit)
+                    .animation(.smooth(duration: 1.5).delay(Double(i) * 0.06), value: arrived)
                     .offset(x: r.minX, y: r.minY)
             }
         }
@@ -160,10 +228,9 @@ struct SlideView: View {
                     .padding([.horizontal, .top], border).padding(.bottom, foot)
                     .background(Color(red: 0.98, green: 0.97, blue: 0.94), in: .rect(cornerRadius: 6 * unit))
                     .shadow(color: .black.opacity(0.45), radius: 26 * unit, y: 14 * unit)
-                    .rotationEffect(.degrees(shown ? tilt : tilt * 4))
-                    .scaleEffect(shown ? 1 : 1.35)
-                    .opacity(shown ? 1 : 0)
-                    .animation(.spring(duration: 1.1, bounce: 0.22).delay(Double(i) * 0.24), value: arrived)
+                    .rotationEffect(.degrees(shown ? tilt : tilt * 2.2))
+                    .scaleEffect(shown ? 1 : 1.09)
+                    .animation(.spring(duration: 1.2, bounce: 0.25).delay(Double(i) * 0.1), value: arrived)
                     .position(x: r.midX, y: r.midY)
             }
         }
@@ -188,10 +255,9 @@ struct SlideView: View {
                         .shadow(color: .black.opacity(0.7), radius: 30 * unit, y: 22 * unit)
                         .background {
                             Ellipse().fill(RadialGradient(colors: [Color(red: 1, green: 0.9, blue: 0.72).opacity(0.3), .clear], center: .center, startRadius: 0, endRadius: photo.width * 0.9))
-                                .frame(width: photo.width * 1.9, height: photo.height * 1.7).offset(y: -photo.height * 0.18).opacity(shown ? 1 : 0)
+                                .frame(width: photo.width * 1.9, height: photo.height * 1.7).offset(y: -photo.height * 0.18).opacity(shown ? 1 : 0.25)
+                                .animation(.smooth(duration: 1.6).delay(0.3 + Double(i) * 0.4), value: arrived)
                         }
-                        .opacity(shown ? 1 : 0)
-                        .animation(.smooth(duration: 1.6).delay(0.3 + Double(i) * 0.45), value: arrived)
                         .position(x: r.midX, y: r.midY)
                 }
             }
@@ -237,6 +303,158 @@ struct SlideView: View {
             .offset(y: isWide && slide.showsInfo ? -size.height * 0.08 : 0)
     }
 
+    /// Ansichtskarte mit Briefmarke und Poststempel.
+    private var postcard: some View {
+        let w = min(size.width * 0.88, size.height * (isWide ? 1.32 : 0.6)), h = isWide ? w * 0.62 : w * 1.5, pad = w * 0.03
+        let photo = isWide ? CGSize(width: w * 0.6 - pad, height: h - pad * 2) : CGSize(width: w - pad * 2, height: h * 0.55), u = isWide ? w / 1300 : w / 760
+        let ink = Color(red: 0.22, green: 0.2, blue: 0.27), city = slide.info.coordinate == nil ? "" : slide.info.title.components(separatedBy: ",")[0]
+        let layout = isWide ? AnyLayout(HStackLayout(spacing: pad)) : AnyLayout(VStackLayout(spacing: pad))
+        return layout {
+            if let first = slide.items.first { PhotoCell(item: first, size: photo, radius: 4 * u, zoom: drift(0.06)) }
+            VStack(alignment: .leading, spacing: 14 * u) {
+                HStack(alignment: .top) {
+                    Text(slide.date.map { $0.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "de_DE"))) } ?? "").font(.system(size: 21 * u, design: .serif)).padding(.top, 6 * u)
+                    Spacer()
+                    if let stamp = slide.items.last {
+                        PhotoCell(item: stamp, size: CGSize(width: 104 * u, height: 128 * u), radius: 0, zoom: 1)
+                            .padding(9 * u).background(.white).overlay { Rectangle().strokeBorder(ink.opacity(0.35), style: StrokeStyle(lineWidth: 3 * u, dash: [5 * u, 5 * u])) }
+                            .overlay(alignment: .bottomLeading) {
+                                ZStack {
+                                    Circle().stroke(lineWidth: 2.5 * u); Circle().stroke(lineWidth: 1.5 * u).padding(9 * u)
+                                    VStack(spacing: 0) { Text(city.isEmpty ? "GRUSS" : city.uppercased()).lineLimit(1).minimumScaleFactor(0.4); Text(slide.date.map { $0.formatted(.dateTime.year()) } ?? "") }.font(.system(size: 17 * u, weight: .bold)).padding(14 * u)
+                                }
+                                .foregroundStyle(ink.opacity(0.6)).frame(width: 118 * u, height: 118 * u).rotationEffect(.degrees(-14)).offset(x: -62 * u, y: 34 * u)
+                            }
+                    }
+                }
+                Spacer(minLength: 0)
+                Text(slide.caption?.title ?? (city.isEmpty ? "Liebe Grüße!" : "Grüße aus \(city)")).font(.custom("SnellRoundhand-Bold", size: 60 * u)).minimumScaleFactor(0.5).lineLimit(3)
+                ForEach(0..<3, id: \.self) { i in
+                    Rectangle().fill(ink.opacity(0.25)).frame(height: 1.5 * u).padding(.top, 22 * u)
+                        .overlay(alignment: .bottomLeading) { if i == 0 { Text(slide.caption?.text ?? slide.info.subtitle).font(.system(size: 22 * u, design: .serif)).italic().lineLimit(1).minimumScaleFactor(0.5).padding(.bottom, 5 * u) } }
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(ink).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(pad).frame(width: w, height: h)
+        .background(LinearGradient(colors: [Color(red: 0.99, green: 0.97, blue: 0.92), Color(red: 0.94, green: 0.9, blue: 0.82)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: 10 * u))
+        .shadow(color: .black.opacity(0.5), radius: 40 * unit, y: 22 * unit)
+        .rotationEffect(.degrees(shown ? -1.8 : -5)).scaleEffect(shown ? 1 : 1.06)
+    }
+
+    /// Bilder im Halbkreis, die langsam vorbeiziehen.
+    private var carousel: some View {
+        let n = slide.items.count, middle = Double(n - 1) / 2, box = CGSize(width: size.width * (isWide ? 0.4 : 0.72), height: size.height * (isWide ? 0.62 : 0.5))
+        return ZStack {
+            ForEach(Array(slide.items.enumerated()), id: \.element.id) { i, item in
+                let place = Double(i) - middle + (isStill ? 0 : drifting ? -0.55 : 0.55), angle = place * 0.62, photo = fit(item, in: box)
+                PhotoCell(item: item, size: photo, radius: 22 * unit, zoom: 1)
+                    .overlay { RoundedRectangle(cornerRadius: 22 * unit, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 2 * unit) }
+                    .overlay { Color.black.opacity(min(0.55, abs(place) * 0.16)).clipShape(.rect(cornerRadius: 22 * unit, style: .continuous)) }
+                    .shadow(color: .black.opacity(0.55), radius: 34 * unit, y: 20 * unit)
+                    .rotation3DEffect(.radians(-angle * 0.8), axis: (0, 1, 0), perspective: 0.6)
+                    .scaleEffect(max(0.45, 1.08 - abs(place) * 0.17))
+                    .offset(x: sin(max(-1.4, min(1.4, angle))) * size.width * (isWide ? 0.5 : 0.62))
+                    .zIndex(-abs(Double(i) - middle))
+            }
+        }
+        .frame(width: size.width, height: size.height).offset(y: slide.showsInfo ? -size.height * 0.07 : 0)
+    }
+
+    /// Breitwand mit ruhigem Untertitel.
+    @ViewBuilder private var cinema: some View {
+        if let item = slide.items.first {
+            let bar = size.height * (isWide ? 0.115 : 0.24), area = CGSize(width: size.width, height: size.height - bar * 2)
+            ZStack {
+                Color.black
+                PhotoCell(item: item, size: area, radius: 0, zoom: drift(0.14))
+                VStack(spacing: 4 * unit) {
+                    Text(slide.caption?.title ?? slide.info.title).font(.system(size: max(19, 38 * unit) * settings.textSize.factor, weight: .medium, design: .serif)).lineLimit(1)
+                    Text(slide.caption == nil ? slide.info.subtitle : [slide.info.title, slide.info.subtitle].filter { !$0.isEmpty }.joined(separator: "  ·  ")).font(.system(size: max(12, 21 * unit) * settings.textSize.factor)).opacity(0.65).lineLimit(isWide ? 1 : 2).multilineTextAlignment(.center)
+                }
+                .foregroundStyle(.white).minimumScaleFactor(0.6).padding(.horizontal, 50 * unit).frame(height: bar)
+                .opacity(slide.showsInfo ? 1 : 0).frame(maxHeight: .infinity, alignment: .bottom)
+            }
+        }
+    }
+
+    // MARK: Besondere Folien
+
+    private func titleCard(_ card: TitleCard) -> some View {
+        ZStack {
+            MeshGradient(width: 3, height: 3, points: [[0, 0], [0.5, 0], [1, 0], [0, 0.5], [drifting ? 0.62 : 0.38, drifting ? 0.42 : 0.58], [1, 0.5], [0, 1], [0.5, 1], [1, 1]],
+                         colors: [Theme.night[0], Theme.night[3], Theme.night[0], Theme.night[1], Theme.night[2], Theme.night[1], Theme.night[3], Theme.night[1], Theme.night[3]])
+            if let poster = slide.poster {
+                Image(uiImage: poster).resizable().scaledToFill().frame(width: size.width, height: size.height).scaleEffect(drift(0.1)).clipped()
+                    .overlay { LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0.62)], startPoint: .top, endPoint: .bottom) }.transition(.opacity)
+            }
+            VStack(spacing: 22 * unit) {
+                if card.isOpening { Image(systemName: "sparkles").font(.system(size: max(22, 46 * unit), weight: .light)).foregroundStyle(Theme.gold) }
+                Text(card.title).font(.system(size: max(36, 116 * unit), weight: .semibold, design: .serif)).multilineTextAlignment(.center).minimumScaleFactor(0.4).lineLimit(3)
+                    .tracking(shown ? 0 : -1.5 * unit)
+                Capsule().fill(Theme.gold).frame(width: shown ? 150 * unit : 0, height: max(2, 4 * unit))
+                if !card.subtitle.isEmpty { Text(card.subtitle).font(.system(size: max(16, 34 * unit), weight: .medium)).opacity(0.85).multilineTextAlignment(.center) }
+            }
+            .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 14 * unit).padding(.horizontal, 90 * unit)
+            .scaleEffect(shown ? 1 : 0.94)
+        }
+    }
+
+    @ViewBuilder private func quizStage(_ quiz: Quiz) -> some View {
+        let photo = slide.items.first.map { fit($0, in: isWide ? CGSize(width: size.width * 0.58, height: size.height * 0.84) : CGSize(width: size.width * 0.9, height: size.height * 0.42)) } ?? .zero
+        let layout = isWide ? AnyLayout(HStackLayout(spacing: 64 * unit)) : AnyLayout(VStackLayout(spacing: 60 * unit))
+        layout {
+            if let item = slide.items.first {
+                PhotoCell(item: item, size: photo, radius: 26 * unit, zoom: drift(0.05)).shadow(color: .black.opacity(0.5), radius: 40 * unit, y: 18 * unit)
+            }
+            VStack(alignment: .leading, spacing: 24 * unit) {
+                Text(quiz.question).font(.system(size: max(26, 58 * unit), weight: .semibold, design: .serif)).minimumScaleFactor(0.6)
+                ForEach(Array(quiz.options.enumerated()), id: \.offset) { i, option in
+                    let right = slide.isRevealed && i == quiz.answer, wrong = slide.isRevealed && slide.picked == i && !right
+                    Button { onPick?(i) } label: {
+                        HStack {
+                            Text(option).font(.system(size: max(19, 38 * unit), weight: .semibold)).lineLimit(1).minimumScaleFactor(0.5)
+                            Spacer()
+                            if right { Image(systemName: "checkmark.circle.fill") } else if wrong { Image(systemName: "xmark.circle.fill") }
+                        }
+                        .font(.system(size: max(20, 38 * unit)))
+                        .foregroundStyle(right ? .black : .white)
+                        .padding(.horizontal, 34 * unit).frame(maxWidth: isWide ? 560 * unit : .infinity).frame(height: max(52, 100 * unit))
+                        .background(right ? AnyShapeStyle(Theme.gold) : wrong ? AnyShapeStyle(Color.red.opacity(0.55)) : AnyShapeStyle(.white.opacity(0.16)), in: .rect(cornerRadius: 28 * unit, style: .continuous))
+                        .opacity(slide.isRevealed && !right && !wrong ? 0.45 : 1).scaleEffect(right ? 1.05 : 1)
+                    }
+                    .buttonStyle(.plain).allowsHitTesting(onPick != nil && !slide.isRevealed)
+                }
+            }
+            .foregroundStyle(.white).shadow(color: .black.opacity(0.35), radius: 8 * unit)
+        }
+        .padding(50 * unit)
+    }
+
+    private func compareStage(_ a: String, _ b: String) -> some View {
+        let gap = 16 * unit, layout = isWide ? AnyLayout(HStackLayout(spacing: gap)) : AnyLayout(VStackLayout(spacing: gap))
+        let cell = isWide ? CGSize(width: (size.width - gap) / 2, height: size.height) : CGSize(width: size.width, height: (size.height - gap) / 2)
+        return ZStack {
+            layout {
+                ForEach(Array(zip(slide.items, [a, b]).enumerated()), id: \.offset) { i, pair in
+                    PhotoCell(item: pair.0, size: cell, radius: 0, zoom: drift(0.09))
+                        .overlay(alignment: isWide ? .bottom : i == 0 ? .topLeading : .bottomLeading) {
+                            Text(pair.1).font(.system(size: max(40, 104 * unit), weight: .semibold, design: .serif)).foregroundStyle(.white).shadow(color: .black.opacity(0.7), radius: 16 * unit)
+                                .padding(.horizontal, 44 * unit).padding(.vertical, isWide ? 40 * unit : 130 * unit)
+                        }
+                        .offset(x: shown || !isWide ? 0 : (i == 0 ? -30 : 30) * unit)
+                }
+            }
+            VStack(spacing: 4 * unit) {
+                Text("Damals und heute").font(.system(size: max(17, 32 * unit), weight: .semibold, design: .serif))
+                if !slide.info.subtitle.isEmpty { Text(slide.info.subtitle).font(.system(size: max(12, 20 * unit))).opacity(0.75) }
+            }
+            .foregroundStyle(.white).padding(.horizontal, 34 * unit).padding(.vertical, 18 * unit).background(.black.opacity(0.6), in: .capsule)
+            .frame(maxHeight: .infinity, alignment: isWide ? .top : .center).padding(.top, isWide ? 44 * unit : 0)
+        }
+    }
+
     private var editorial: some View {
         let layout = isWide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         let photos = isWide ? CGSize(width: size.width * 0.66, height: size.height) : CGSize(width: size.width, height: size.height * 0.68)
@@ -255,7 +473,11 @@ struct SlideView: View {
         let ratio = clip.aspect / (size.width / size.height), fills = min(ratio, 1 / ratio) > 0.62
         let h = min(size.height * 0.92, size.width * 0.94 / max(clip.aspect, 0.1))
         let box = fills ? size : CGSize(width: h * clip.aspect, height: h)
-        ClipPlayer(clip: clip, isMuted: isPreview || !settings.clipSound, isPaused: isPaused)
+        ZStack {
+            // Standbild darunter, damit auch der allererste Augenblick nicht leer ist.
+            if let still = slide.items.first { PhotoCell(item: still, size: box, radius: 0, zoom: 1) }
+            ClipPlayer(clip: clip, isMuted: isPreview || clip.loops || !settings.clipSound, isPaused: isPaused || !isLive)
+        }
             .frame(width: box.width, height: box.height)
             .clipShape(.rect(cornerRadius: fills ? 0 : 26 * unit, style: .continuous))
             .shadow(color: .black.opacity(fills ? 0 : 0.5), radius: 50 * unit, y: 20 * unit)
@@ -349,6 +571,9 @@ private struct ClipPlayer: UIViewRepresentable {
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     }
 
+    final class Loop { var token: NSObjectProtocol?; deinit { if let token { NotificationCenter.default.removeObserver(token) } } }
+    func makeCoordinator() -> Loop { Loop() }
+
     func makeUIView(context: Context) -> PlayerSurface {
         let view = PlayerSurface(), item = AVPlayerItem(asset: clip.asset)
         item.forwardPlaybackEndTime = clip.range.end
@@ -360,16 +585,19 @@ private struct ClipPlayer: UIViewRepresentable {
         view.playerLayer.player = player
         view.playerLayer.videoGravity = .resizeAspectFill
         player.seek(to: clip.range.start, toleranceBefore: .zero, toleranceAfter: .positiveInfinity)
-        player.play()
+        if clip.loops {
+            context.coordinator.token = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak player] _ in player?.seek(to: .zero); player?.play() }
+        }
+        if !isPaused { player.play() }
         return view
     }
 
     func updateUIView(_ view: PlayerSurface, context: Context) {
         view.playerLayer.player?.isMuted = isMuted
-        if isPaused { view.playerLayer.player?.pause() } else if view.playerLayer.player?.timeControlStatus == .paused { view.playerLayer.player?.play() }
+        if isPaused { view.playerLayer.player?.pause() } else if let p = view.playerLayer.player, p.timeControlStatus == .paused, clip.loops || p.currentTime() < clip.range.end - CMTime(value: 1, timescale: 10) { p.play() }
     }
 
-    static func dismantleUIView(_ view: PlayerSurface, coordinator: ()) { view.playerLayer.player?.pause(); view.playerLayer.player = nil }
+    static func dismantleUIView(_ view: PlayerSurface, coordinator: Loop) { view.playerLayer.player?.pause(); view.playerLayer.player = nil }
 }
 
 /// Realistischer Anflug auf den Ort, an dem die nächsten Fotos entstanden sind.
@@ -377,6 +605,7 @@ private struct PlaceFlight: View {
     let card: PlaceCard
     let size: CGSize
     let poster: UIImage?
+    let isShown: Bool
     let isLive: Bool
     @State private var flying = false
 
@@ -384,7 +613,7 @@ private struct PlaceFlight: View {
         let unit = sqrt(size.width * size.height) / 1440, turn = Double(card.seed % 90) - 45
         ZStack {
             Color(red: 0.03, green: 0.05, blue: 0.1)
-            if isLive {
+            if isShown {
                 Map(initialPosition: .camera(MapCamera(centerCoordinate: card.coordinate, distance: 3_000_000)), interactionModes: [])
                     .mapStyle(.imagery(elevation: .realistic))
                     .mapControlVisibility(.hidden)
@@ -422,7 +651,8 @@ private struct PlaceFlight: View {
             .animation(.smooth(duration: 1.6).delay(1.4), value: flying)
             .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, (size.width > size.height ? 130 : 430) * unit)
         }
-        .onAppear { flying = true }
+        .onAppear { if isLive { flying = true } }
+        .onChange(of: isLive) { if isLive { flying = true } }
     }
 }
 
@@ -434,8 +664,7 @@ struct TVRootView: View {
         ZStack {
             if model.show.isActive {
                 AmbientBackground()
-                StageView(show: model.show).transition(.opacity)
-                if model.show.current == nil { ProgressView().controlSize(.extraLarge).tint(.white) }
+                StageView(show: model.show, role: .tv).transition(.opacity)
             } else { TVIdleView().transition(.opacity) }
         }
         .ignoresSafeArea()
@@ -455,7 +684,8 @@ private struct TVIdleView: View {
             LinearGradient(colors: [.black.opacity(0.15), .clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 14) {
                 TimelineView(.everyMinute) { t in Text(t.date, format: .dateTime.hour().minute()).font(.system(size: 130, weight: .light, design: .serif)) }
-                Text("Schöne Momente").font(.system(size: 54, weight: .semibold, design: .serif))
+                Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide)).font(.system(size: 34, weight: .medium)).opacity(0.9)
+                Text("Schöne Momente").font(.system(size: 54, weight: .semibold, design: .serif)).foregroundStyle(Theme.gold)
                 Text("Wähle auf deinem iPhone, wen du sehen möchtest.").font(.system(size: 28)).opacity(0.8)
                 if model.index.isWorking, model.index.total > 0 {
                     ProgressView(value: model.index.fraction) { Text("Fotos werden entdeckt: \(model.index.done.formatted()) von \(model.index.total.formatted())").font(.system(size: 22)) }

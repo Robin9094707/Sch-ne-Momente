@@ -3,162 +3,347 @@ import SwiftUI
 
 struct PlayerView: View {
     @Environment(AppModel.self) private var model
+    var body: some View {
+        if model.tv != nil { RemoteView() } else { DevicePlayer() }
+    }
+}
+
+// MARK: Gemeinsame Bausteine
+
+/// Aktionen, die es auf dem Gerät und in der Fernbedienung gibt.
+@MainActor private enum PlayerActions {
+    static func save(_ show: ShowEngine) async -> String {
+        guard let slide = show.current, !slide.items.isEmpty, slide.style != nil else { return "Hier gibt es keine Collage zum Sichern" }
+        let renderer = ImageRenderer(content: SlideView(slide: slide, size: CGSize(width: 1920, height: 1080), settings: show.live, isStill: true).environment(\.locale, Locale(identifier: "de_DE")))
+        renderer.scale = 2
+        guard let image = renderer.uiImage else { return "Sichern nicht möglich" }
+        let ok = (try? await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.creationRequestForAsset(from: image) }) != nil
+        return ok ? "In Fotos gesichert" : "Sichern nicht möglich"
+    }
+
+    static func favorite(_ show: ShowEngine) async -> String {
+        guard let slide = show.current else { return "" }
+        let assets = slide.items.map(\.asset)
+        guard !assets.isEmpty else { return "Hier ist kein Bild zu sehen" }
+        let ok = (try? await PHPhotoLibrary.shared().performChanges { for a in assets { PHAssetChangeRequest(for: a).isFavorite = true } }) != nil
+        return ok ? "Als Favorit gemerkt" : "Das hat nicht geklappt"
+    }
+}
+
+private struct MoreMenu: View {
+    let show: ShowEngine
+    let flash: (String) -> Void
+    var body: some View {
+        Button("Collage sichern", systemImage: "square.and.arrow.down") { Task { flash(await PlayerActions.save(show)) } }
+        Button("Zu den Favoriten", systemImage: "heart") { Task { flash(await PlayerActions.favorite(show)) } }
+        Button("Nicht mehr zeigen", systemImage: "eye.slash") { show.hideCurrent(); flash("Diese Bilder kommen nicht wieder") }
+        Divider()
+        Button("Nächster Moment", systemImage: "forward.end") { show.skipMoment() }
+        Button("Anderes Musikstück", systemImage: "music.note") { show.music.skip() }
+        ProgramMenu(show: show)
+        Menu("Ausschalttimer", systemImage: "moon.zzz") {
+            ForEach([15, 30, 60, 90, 120], id: \.self) { m in Button("\(m) Minuten") { show.setTimer(minutes: m); flash("Endet in \(m) Minuten") } }
+            if show.endsAt != nil { Button("Timer aus", role: .destructive) { show.setTimer(minutes: nil) } }
+        }
+    }
+}
+
+struct ProgramMenu: View {
+    let show: ShowEngine
+    var body: some View {
+        Picker(selection: Binding(get: { show.program }, set: { show.program = $0 })) {
+            Label("Eigene Einstellungen", systemImage: "slider.horizontal.3").tag(Program?.none)
+            ForEach(Program.allCases) { Label($0.title, systemImage: $0.symbol).tag(Program?.some($0)) }
+        } label: { Label("Stimmung des Abends", systemImage: "theatermasks") }
+        .pickerStyle(.menu)
+    }
+}
+
+private struct ProblemCard: View {
+    let text: String
+    let close: () -> Void
+    var body: some View {
+        VStack(spacing: 16) {
+            Text(text).multilineTextAlignment(.center)
+            Button(action: close) { Text("Schließen").foregroundStyle(.black) }.buttonStyle(.glassProminent)
+        }
+        .padding(28).glassEffect(.regular, in: .rect(cornerRadius: 28)).padding(32)
+    }
+}
+
+private struct RoundButton: View {
+    let symbol: String
+    let label: String
+    var big = false
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(big ? .title2 : .body).contentTransition(.symbolEffect(.replace)).frame(width: big ? 44 : 28, height: big ? 44 : 32)
+        }
+        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(label)
+    }
+}
+
+// MARK: Auf dem Gerät
+
+private struct DevicePlayer: View {
+    @Environment(AppModel.self) private var model
     @State private var controls = true
     @State private var hideTask: Task<Void, Never>?
     @State private var showSettings = false
-    @State private var isDimmed = false
-    @State private var brightness: CGFloat?
     @State private var toast: String?
-
     private var show: ShowEngine { model.show }
-    private var onTV: Bool { model.tv != nil }
 
     var body: some View {
         ZStack {
-            if onTV { remote } else { StageView(show: show) }
-            if show.current == nil, show.problem == nil {
-                VStack(spacing: 14) {
-                    ProgressView().controlSize(.large)
-                    Text("Deine Momente werden zusammengestellt …").font(.callout).opacity(0.8)
-                }
-                .padding(28).glassEffect(.regular, in: .rect(cornerRadius: 28))
-            }
-            if let problem = show.problem {
-                VStack(spacing: 16) {
-                    Text(problem).multilineTextAlignment(.center)
-                    Button { close() } label: { Text("Schließen").foregroundStyle(.black) }.buttonStyle(.glassProminent)
-                }
-                .padding(28).glassEffect(.regular, in: .rect(cornerRadius: 28)).padding(32)
-            }
-            if controls || onTV { overlay.transition(.opacity) }
-            if isDimmed {
-                Color.black.ignoresSafeArea().onTapGesture { dim(false) }
-                    .accessibilityLabel("Bildschirm wieder einschalten")
-            }
+            StageView(show: show)
+            if let problem = show.problem { ProblemCard(text: problem) { show.stop(); show.dismissProblem() } }
+            if controls { overlay.transition(.opacity) }
         }
         .contentShape(.rect)
-        .onTapGesture { if !onTV { toggleControls() } }
+        .onTapGesture { withAnimation(.smooth(duration: 0.35)) { controls.toggle() }; scheduleHide() }
         .gesture(DragGesture(minimumDistance: 40).onEnded { v in
-            if v.translation.width < -60 { show.next() } else if v.translation.width > 60 { show.previous() }
+            if v.translation.height > 120, abs(v.translation.width) < 80 { show.stop() } else if v.translation.width < -60 { show.next() } else if v.translation.width > 60 { show.previous() }
         })
-        .statusBarHidden(!controls || isDimmed)
+        .simultaneousGesture(MagnifyGesture().onChanged { v in show.lens = .init(scale: min(5, max(1, v.magnification)), anchor: v.startAnchor) }.onEnded { _ in show.lens = .init() })
+        .statusBarHidden(!controls)
         .persistentSystemOverlays(controls ? .automatic : .hidden)
         .sheet(isPresented: $showSettings) { SettingsView(isSheet: true) }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true; scheduleHide() }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; dim(false) }
-        .onChange(of: onTV) { controls = true; if !onTV { dim(false) }; scheduleHide() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in dim(false) }
-    }
-
-    // MARK: Fernbedienung bei verbundenem Fernseher
-
-    private var remote: some View {
-        ZStack {
-            AmbientBackground()
-            GeometryReader { geo in
-                let tv = model.tv ?? CGSize(width: 16, height: 9)
-                let w = min(geo.size.width - 40, (geo.size.height * 0.5) * tv.width / tv.height)
-                VStack(spacing: 18) {
-                    StageView(show: show, isPreview: true)
-                        .frame(width: w, height: w * tv.height / tv.width)
-                        .clipShape(.rect(cornerRadius: 24, style: .continuous))
-                        .shadow(color: .black.opacity(0.5), radius: 30, y: 14)
-                    if let info = show.current?.info {
-                        VStack(spacing: 4) {
-                            Text(show.current?.caption?.title ?? info.title).font(.system(.title2, design: .serif, weight: .semibold))
-                            Text(info.subtitle).font(.subheadline).opacity(0.7)
-                        }
-                        .multilineTextAlignment(.center)
-                    }
-                }
-                .frame(width: geo.size.width, height: geo.size.height * 0.82)
-            }
-        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
 
     private var overlay: some View {
-        VStack {
+        VStack(spacing: 14) {
             HStack {
-                Button { close() } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }
-                    .accessibilityLabel("Beenden")
+                RoundButton(symbol: "xmark", label: "Beenden") { show.stop(); show.dismissProblem() }
                 Spacer()
-                if let tv = model.tv {
-                    Label("Fernseher · \(Int(tv.width)) × \(Int(tv.height))", systemImage: "airplay.video")
-                        .font(.footnote.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 9).glassEffect()
+                if let s = show.session {
+                    Text(s.title).font(.footnote.weight(.semibold)).lineLimit(1).padding(.horizontal, 16).padding(.vertical, 10).glassEffect()
                 }
                 Spacer()
-                Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 28, height: 28) }
-                    .accessibilityLabel("Einstellungen")
+                RoundButton(symbol: "slider.horizontal.3", label: "Einstellungen") { showSettings = true }
             }
             Spacer()
             if let toast { Text(toast).font(.callout).padding(.horizontal, 18).padding(.vertical, 10).glassEffect().transition(.opacity) }
-            if let track = show.music.title {
-                Label(track, systemImage: "music.note").font(.footnote).padding(.horizontal, 14).padding(.vertical, 8).glassEffect()
-            }
+            if let track = show.music.title { Label(track, systemImage: "music.note").font(.footnote).padding(.horizontal, 14).padding(.vertical, 8).glassEffect() }
             GlassEffectContainer(spacing: 14) {
                 HStack(spacing: 14) {
-                    if onTV { round("moon.fill", "Dieses Display abdunkeln") { dim(true) } }
-                    round("backward.fill", "Vorherige Collage") { show.previous() }
-                    round(show.isPaused ? "play.fill" : "pause.fill", show.isPaused ? "Weiter" : "Pause", big: true) { show.togglePause() }
-                    round("forward.fill", "Nächste Collage") { show.next() }
-                    more
+                    RoundButton(symbol: "backward.fill", label: "Vorherige Folie") { show.previous(); scheduleHide() }
+                    RoundButton(symbol: show.isPaused ? "play.fill" : "pause.fill", label: show.isPaused ? "Weiter" : "Pause", big: true) { show.togglePause(); scheduleHide() }
+                    RoundButton(symbol: "forward.fill", label: "Nächste Folie") { show.next(); scheduleHide() }
+                    Menu { MoreMenu(show: show, flash: flash) } label: { Image(systemName: "ellipsis").font(.body).frame(width: 28, height: 32) }
+                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Mehr")
                 }
             }
         }
-        .buttonStyle(.glass)
         .padding(.horizontal, 20).padding(.vertical, 12)
     }
 
-    private var more: some View {
-        Menu {
-            Button("Collage sichern", systemImage: "square.and.arrow.down") { Task { await save() } }
-            Button("Zu den Favoriten", systemImage: "heart") { Task { await favorite() } }
-            Button("Nicht mehr zeigen", systemImage: "eye.slash") { show.hideCurrent(); flash("Diese Bilder kommen nicht wieder") }
-            Divider()
-            Button("Nächster Moment", systemImage: "forward.end") { show.skipMoment() }
-            Button("Anderes Musikstück", systemImage: "music.note") { show.music.skip() }
-            Menu("Ausschalttimer", systemImage: "moon.zzz") {
-                ForEach([15, 30, 60, 90, 120], id: \.self) { m in Button("\(m) Minuten") { show.setTimer(minutes: m); flash("Endet in \(m) Minuten") } }
-                if show.endsAt != nil { Button("Timer aus", role: .destructive) { show.setTimer(minutes: nil) } }
-            }
-        } label: { Image(systemName: "ellipsis").font(.body).frame(width: 28, height: 32) }
-        .buttonBorderShape(.circle).accessibilityLabel("Mehr")
+    private func scheduleHide() {
+        hideTask?.cancel()
+        guard controls else { return }
+        hideTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, !showSettings else { return }
+            withAnimation(.smooth(duration: 0.6)) { controls = false }
+        }
     }
 
     private func flash(_ text: String) {
         withAnimation { toast = text }
         Task { try? await Task.sleep(for: .seconds(2)); withAnimation { if toast == text { toast = nil } } }
     }
+}
 
-    private func favorite() async {
-        guard let slide = show.current else { return }
-        let assets = slide.items.isEmpty ? await PhotoLibrary.assets(ids: slide.assetIDs) : slide.items.map(\.asset)
-        guard !assets.isEmpty else { return }
-        let ok = (try? await PHPhotoLibrary.shared().performChanges { for a in assets { PHAssetChangeRequest(for: a).isFavorite = true } }) != nil
-        flash(ok ? "Als Favorit gemerkt" : "Das hat nicht geklappt")
-    }
+// MARK: Fernbedienung für den Fernseher
 
-    private func round(_ symbol: String, _ label: String, big: Bool = false, action: @escaping () -> Void) -> some View {
-        Button { action(); scheduleHide() } label: {
-            Image(systemName: symbol).font(big ? .title2 : .body).contentTransition(.symbolEffect(.replace))
-                .frame(width: big ? 44 : 28, height: big ? 44 : 32)
+struct RemoteView: View {
+    @Environment(AppModel.self) private var model
+    @State private var showSettings = false
+    @State private var showSearch = false
+    @State private var isDimmed = false
+    @State private var brightness: CGFloat?
+    @State private var toast: String?
+    @State private var base = ShowEngine.Lens()
+    private var show: ShowEngine { model.show }
+
+    var body: some View {
+        ZStack {
+            AmbientBackground()
+            if let b = show.current?.backdrop { Image(uiImage: b).resizable().scaledToFill().opacity(0.35).blur(radius: 30).ignoresSafeArea().allowsHitTesting(false) }
+            GeometryReader { geo in
+                ScrollView {
+                    VStack(spacing: 22) {
+                        header
+                        screen(width: min(geo.size.width - 32, 760))
+                        info
+                        if let slide = show.current, case .quiz(let q) = slide.content { quiz(slide, q) } else { reactions }
+                        transport
+                        if let slide = show.current, slide.items.count > 1 { singles(slide) }
+                        if !show.queue.isEmpty { upNext }
+                        quick
+                    }
+                    .padding(.horizontal, 16).padding(.bottom, 30).frame(maxWidth: .infinity)
+                }
+                .scrollIndicators(.hidden)
+            }
+            if let problem = show.problem { ProblemCard(text: problem) { show.stop(); show.dismissProblem() } }
+            if let toast { Text(toast).font(.callout).padding(.horizontal, 18).padding(.vertical, 10).glassEffect().frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 20).transition(.opacity) }
+            if isDimmed { Color.black.ignoresSafeArea().onTapGesture { dim(false) }.accessibilityLabel("Bildschirm wieder einschalten") }
         }
-        .buttonBorderShape(.circle)
-        .accessibilityLabel(label)
+        .statusBarHidden(isDimmed).persistentSystemOverlays(isDimmed ? .hidden : .automatic)
+        .sheet(isPresented: $showSettings) { SettingsView(isSheet: true) }
+        .sheet(isPresented: $showSearch) { SearchView(isSheet: true) }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; dim(false) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in dim(false) }
     }
 
-    private func toggleControls() {
-        withAnimation(.smooth(duration: 0.35)) { controls.toggle() }
-        scheduleHide()
+    private var header: some View {
+        HStack {
+            RoundButton(symbol: "chevron.down", label: "Fernbedienung einklappen") { withAnimation(.smooth) { model.isRemoteHidden = true } }
+            Spacer()
+            VStack(spacing: 2) {
+                Text(show.session?.title ?? "").font(.headline).lineLimit(1)
+                Label("Läuft auf dem Fernseher", systemImage: "airplay.video").font(.caption).foregroundStyle(Theme.gold)
+            }
+            Spacer()
+            RoundButton(symbol: "xmark", label: "Show beenden") { show.stop(); show.dismissProblem() }
+        }
     }
 
-    private func scheduleHide() {
-        hideTask?.cancel()
-        guard controls, !onTV else { return }
-        hideTask = Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, !showSettings else { return }
-            withAnimation(.smooth(duration: 0.6)) { controls = false }
+    /// Vorschau und Lupe zugleich: Was hier vergrößert wird, wächst auch auf dem Fernseher.
+    private func screen(width: CGFloat) -> some View {
+        let tv = model.tv ?? CGSize(width: 16, height: 9), w = min(width, 420 * tv.width / tv.height), h = w * tv.height / tv.width
+        return StageView(show: show, role: .preview)
+            .frame(width: w, height: h)
+            .clipShape(.rect(cornerRadius: 22, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.2)) }
+            .overlay(alignment: .bottom) { countdown.padding(10) }
+            .shadow(color: .black.opacity(0.5), radius: 30, y: 14)
+            .contentShape(.rect)
+            .gesture(MagnifyGesture().onChanged { v in show.lens = .init(scale: min(5, max(1, base.scale * v.magnification)), anchor: base.scale > 1.05 ? base.anchor : v.startAnchor) }.onEnded { _ in settle() })
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { v in
+                guard base.scale > 1.05 else { return }
+                let k = base.scale - 1
+                show.lens = .init(scale: base.scale, anchor: UnitPoint(x: min(1, max(0, base.anchor.x - v.translation.width / w / k)), y: min(1, max(0, base.anchor.y - v.translation.height / h / k))))
+            }.onEnded { v in
+                if base.scale > 1.05 { settle() } else if v.translation.width < -50 { show.next() } else if v.translation.width > 50 { show.previous() }
+            })
+            .onTapGesture(count: 2) { p in
+                show.lens = show.lens.scale > 1.05 ? .init() : .init(scale: 2.5, anchor: UnitPoint(x: p.x / w, y: p.y / h)); settle()
+            }
+            .onChange(of: show.current?.id) { base = .init() }
+            .accessibilityLabel("Vorschau des Fernsehers")
+    }
+
+    private func settle() { if show.lens.scale < 1.15 { show.lens = .init() }; base = show.lens }
+
+    private var countdown: some View {
+        TimelineView(.animation(minimumInterval: 0.1, paused: show.isPaused)) { t in
+            let length = show.current?.duration(show.live.duration) ?? 1, done = show.isPaused || show.lens.scale > 1.05 ? 0 : min(1, t.date.timeIntervalSince(show.slideStarted) / length)
+            Capsule().fill(.white.opacity(0.25)).overlay(alignment: .leading) { GeometryReader { g in Capsule().fill(Theme.gold).frame(width: g.size.width * done) } }.frame(height: 3)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var info: some View {
+        VStack(spacing: 4) {
+            Text(show.current?.label.text ?? "").font(.system(.title2, design: .serif, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.7)
+            if show.lens.scale > 1.05 { Text("Vergrößert. Doppeltippen zeigt wieder alles.").font(.subheadline).foregroundStyle(Theme.gold) }
+            else if let s = show.current?.info.subtitle, !s.isEmpty { Text(s).font(.subheadline).foregroundStyle(.secondary) }
+        }
+        .multilineTextAlignment(.center).frame(minHeight: 52)
+    }
+
+    private var reactions: some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                ForEach(["❤️", "😍", "😂", "🥹", "👏", "🎉"], id: \.self) { e in
+                    Button { show.react(e) } label: { Text(e).font(.title2).frame(width: 46, height: 46) }.buttonStyle(PressStyle()).glassEffect(.regular.interactive(), in: .circle)
+                }
+            }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: show.reactions.count)
+        .accessibilityElement(children: .contain).accessibilityLabel("Reaktion auf den Fernseher schicken")
+    }
+
+    private func quiz(_ slide: Slide, _ q: Quiz) -> some View {
+        VStack(spacing: 10) {
+            ForEach(Array(q.options.enumerated()), id: \.offset) { i, option in
+                let right = slide.isRevealed && i == q.answer
+                Button { show.answer(i) } label: { Text(option).font(.headline).foregroundStyle(right ? .black : .white).frame(maxWidth: .infinity).frame(height: 50) }
+                    .buttonStyle(PressStyle()).glassEffect(right ? .regular.tint(Theme.gold) : slide.picked == i ? .regular.tint(.red.opacity(0.6)) : .regular.interactive(), in: .rect(cornerRadius: 20))
+                    .disabled(slide.isRevealed)
+            }
+            if show.score.total > 0 { Text("\(show.score.right) von \(show.score.total) richtig").font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
+        }
+    }
+
+    private var transport: some View {
+        GlassEffectContainer(spacing: 14) {
+            HStack(spacing: 14) {
+                RoundButton(symbol: "moon.fill", label: "Dieses Display abdunkeln") { dim(true) }
+                RoundButton(symbol: "backward.fill", label: "Vorherige Folie") { show.previous() }
+                RoundButton(symbol: show.isPaused ? "play.fill" : "pause.fill", label: show.isPaused ? "Weiter" : "Pause", big: true) { show.togglePause() }
+                RoundButton(symbol: "forward.fill", label: "Nächste Folie") { show.next() }
+                Menu { MoreMenu(show: show, flash: flash) } label: { Image(systemName: "ellipsis").frame(width: 28, height: 32) }.buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Mehr")
+            }
+        }
+    }
+
+    private func singles(_ slide: Slide) -> some View {
+        strip("Ein Bild groß zeigen") {
+            ForEach(slide.items) { item in
+                Button { show.spotlight(item) } label: { PhotoCell(item: item, size: CGSize(width: 84, height: 84), radius: 18, zoom: 1) }.buttonStyle(PressStyle()).accessibilityLabel("Dieses Bild groß zeigen")
+            }
+        }
+    }
+
+    private var upNext: some View {
+        strip("Als Nächstes") {
+            ForEach(show.queue) { s in
+                Button { show.jump(to: s) } label: {
+                    ZStack(alignment: .bottomLeading) {
+                        if let item = s.items.first { PhotoCell(item: item, size: CGSize(width: 148, height: 84), radius: 0, zoom: 1) }
+                        else if let map = s.miniMap ?? s.poster { Image(uiImage: map).resizable().scaledToFill().frame(width: 148, height: 84) }
+                        LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+                        Label(s.label.text, systemImage: s.label.symbol).font(.caption2.weight(.semibold)).lineLimit(1).padding(8)
+                    }
+                    .frame(width: 148, height: 84).background(.white.opacity(0.08)).clipShape(.rect(cornerRadius: 18, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
+            }
+        }
+    }
+
+    private func strip<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            ScrollView(.horizontal) { HStack(spacing: 10) { content() } }.scrollIndicators(.hidden).scrollClipDisabled()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var quick: some View {
+        @Bindable var show = model.show
+        return VStack(spacing: 16) {
+            HStack(spacing: 10) {
+                Button { showSearch = true } label: { Label("Suchen", systemImage: "magnifyingglass").frame(maxWidth: .infinity).frame(height: 30) }
+                Button { model.surprise() } label: { Label("Überraschen", systemImage: "dice.fill").frame(maxWidth: .infinity).frame(height: 30) }
+                Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 30, height: 30) }.accessibilityLabel("Einstellungen")
+            }
+            .buttonStyle(.glass)
+            VStack(spacing: 14) {
+                HStack { ProgramMenu(show: show); Spacer() }
+                Label { Slider(value: $show.settings.duration, in: 5...60, step: 1) { Text("Tempo") } } icon: { Image(systemName: "timer").accessibilityHidden(true) }.disabled(show.program != nil)
+                if show.settings.music != .off, show.settings.music != .external {
+                    Label { Slider(value: $show.settings.volume, in: 0.05...1) { Text("Lautstärke") } } icon: { Image(systemName: "speaker.wave.2.fill").accessibilityHidden(true) }
+                }
+                if let track = show.music.title { Label(track, systemImage: "music.note").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+            .padding(18).glassEffect(.regular, in: .rect(cornerRadius: 26))
         }
     }
 
@@ -169,14 +354,8 @@ struct PlayerView: View {
         withAnimation { isDimmed = on }
     }
 
-    private func close() { show.stop(); show.dismissProblem() }
-
-    private func save() async {
-        guard let slide = show.current, slide.style != nil else { flash("Hier gibt es keine Collage zum Sichern"); return }
-        let renderer = ImageRenderer(content: SlideView(slide: slide, size: CGSize(width: 1920, height: 1080), settings: show.settings, isStill: true).environment(\.locale, Locale(identifier: "de_DE")))
-        renderer.scale = 2
-        guard let image = renderer.uiImage else { return }
-        let ok = (try? await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.creationRequestForAsset(from: image) }) != nil
-        flash(ok ? "In Fotos gesichert" : "Sichern nicht möglich")
+    private func flash(_ text: String) {
+        withAnimation { toast = text }
+        Task { try? await Task.sleep(for: .seconds(2)); withAnimation { if toast == text { toast = nil } } }
     }
 }

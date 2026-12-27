@@ -10,13 +10,18 @@ import SwiftUI
         var count: Int
         var cover: PHAsset?
         var coordinate: CLLocationCoordinate2D?
+        var date: Date?
         var id: String { source.key }
         static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.count == b.count && a.title == b.title && a.cover == b.cover }
     }
 
+    struct Numbers: Equatable { var photos = 0, videos = 0, favorites = 0, placeCount = 0, tripCount = 0; var kilometers = 0.0; var first: Date?; var perYear: [Int: Int] = [:]; var perHour: [Int: Int] = [:] }
+
     private(set) var topics: [Collection] = []
     private(set) var places: [Collection] = []
     private(set) var years: [Collection] = []
+    private(set) var trips: [Collection] = []
+    private(set) var numbers = Numbers()
     private(set) var today: Collection?
     private(set) var hero: [PHAsset] = []
     private(set) var count = 0
@@ -33,6 +38,7 @@ import SwiftUI
         case .year(let y): return a.creationDate.map { Calendar.current.component(.year, from: $0) == y } ?? false
         case .place(let id): return a.location.map { cell($0) == id } ?? false
         case .topic(let t): return insights[a.localIdentifier].map { !t.labels.isDisjoint(with: $0.tags) } ?? false
+        case .trip(let start, let end): return a.creationDate.map { $0 >= start && $0 <= end } ?? false
         case .onThisDay: return a.creationDate.map { isAnniversary($0, now: now) } ?? false
         default: return false
         }
@@ -46,8 +52,19 @@ import SwiftUI
         return abs(c.dateComponents([.day], from: c.startOfDay(for: moved), to: c.startOfDay(for: now)).day ?? 99) <= 1
     }
 
+    private static func trip(_ place: String, _ date: Date?) -> String {
+        [place.components(separatedBy: ",")[0], date?.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "de_DE")))].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// Jeden Tag eine andere Sammlung ganz oben.
+    var highlight: Collection? {
+        if let today { return today }
+        let list = (trips + topics + places).filter { !$0.title.isEmpty && $0.count >= 6 }
+        return list.isEmpty ? nil : list[(Calendar.current.ordinality(of: .day, in: .era, for: .now) ?? 0) % list.count]
+    }
+
     func refresh(_ insights: [String: Insight]) async {
-        struct Found: @unchecked Sendable { var topics: [Collection] = []; var places: [Collection] = []; var years: [Collection] = []; var today: Collection?; var hero: [PHAsset] = []; var count = 0 }
+        struct Found: @unchecked Sendable { var topics: [Collection] = []; var places: [Collection] = []; var years: [Collection] = []; var trips: [Collection] = []; var numbers = Numbers(); var today: Collection?; var hero: [PHAsset] = []; var count = 0 }
         let found = await Task.detached { () -> Found in
             let all = await PhotoLibrary.everything()
             var f = Found(); f.count = all.count
@@ -64,6 +81,14 @@ import SwiftUI
                 if let l = a.location { byCell[Discover.cell(l), default: []].append(a) }
                 if let tags = insights[a.localIdentifier]?.tags, !tags.isEmpty { for t in Topic.allCases where !t.labels.isDisjoint(with: tags) { byTopic[t, default: []].append(a) } }
             }
+            let located = all.filter { $0.location != nil && $0.creationDate != nil }
+            let trips = Trips.find(located.map { Trips.Shot(date: $0.creationDate!, latitude: $0.location!.coordinate.latitude, longitude: $0.location!.coordinate.longitude) })
+            f.trips = trips.reversed().map { t in
+                let part = Array(located[t.range])
+                return Collection(source: .trip(t.start, t.end), title: "", symbol: "airplane", count: part.count, cover: best(part), coordinate: located[t.middle].location?.coordinate, date: t.start)
+            }
+            f.numbers = Numbers(photos: all.count { $0.mediaType == .image }, videos: all.count { $0.mediaType == .video }, favorites: all.count(where: \.isFavorite), placeCount: byCell.count, tripCount: trips.count, kilometers: trips.map(\.kilometers).max() ?? 0,
+                                first: all.compactMap(\.creationDate).min(), perYear: byYear.mapValues(\.count), perHour: Dictionary(grouping: all.compactMap(\.creationDate)) { Calendar.current.component(.hour, from: $0) }.mapValues(\.count))
             f.years = byYear.sorted { $0.key > $1.key }.map { Collection(source: .year($0.key), title: String($0.key), symbol: "calendar", count: $0.value.count, cover: best($0.value)) }
             f.places = byCell.filter { $0.value.count >= 5 }.sorted { $0.value.count > $1.value.count }.prefix(30).map {
                 let cover = best($0.value)
@@ -78,13 +103,19 @@ import SwiftUI
         }.value
         let titles = Dictionary(places.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
         withAnimation(.smooth) {
-            topics = found.topics; years = found.years; today = found.today; count = found.count
+            topics = found.topics; years = found.years; today = found.today; count = found.count; numbers = found.numbers
+            trips = found.trips.map { var t = $0; t.title = t.coordinate.flatMap { Places.shared.known($0) }.map { Self.trip($0, t.date) } ?? ""; return t }
             allYears = found.years.compactMap { if case .year(let y) = $0.source { y } else { nil } }
             places = found.places.map { var p = $0; p.title = titles[p.id].flatMap { $0.isEmpty ? nil : $0 } ?? p.coordinate.flatMap { Places.shared.known($0) } ?? ""; return p }
             if hero.isEmpty { hero = found.hero }
         }
         naming?.cancel()
         naming = Task {
+            for t in trips where t.title.isEmpty {
+                guard !Task.isCancelled, let c = t.coordinate else { continue }
+                if let name = await Places.shared.name(CLLocation(latitude: c.latitude, longitude: c.longitude), wait: 8), let i = trips.firstIndex(where: { $0.id == t.id }) { trips[i].title = Self.trip(name, t.date) }
+                try? await Task.sleep(for: .milliseconds(400))
+            }
             for p in places where p.title.isEmpty {
                 guard !Task.isCancelled, let c = p.coordinate else { continue }
                 if let name = await Places.shared.name(CLLocation(latitude: c.latitude, longitude: c.longitude), wait: 8), let i = places.firstIndex(where: { $0.id == p.id }) { places[i].title = name }

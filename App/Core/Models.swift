@@ -7,7 +7,7 @@ import SwiftUI
 protocol Titled: CaseIterable, Identifiable, Hashable { var title: String { get } }
 
 enum CollageStyle: String, Codable, Titled {
-    case mosaic, hero, prints, editorial, film, gallery
+    case mosaic, hero, prints, editorial, film, gallery, postcard, carousel, cinema
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -17,6 +17,9 @@ enum CollageStyle: String, Codable, Titled {
         case .editorial: "Magazin"
         case .film: "Filmstreifen"
         case .gallery: "Galerie"
+        case .postcard: "Postkarte"
+        case .carousel: "Karussell"
+        case .cinema: "Kino"
         }
     }
     var symbol: String {
@@ -26,7 +29,10 @@ enum CollageStyle: String, Codable, Titled {
         case .prints: "photo.stack"
         case .editorial: "text.below.photo"
         case .film: "film"
-        case .gallery: "square.stack.3d.down.right"
+        case .gallery: "photo.artframe"
+        case .postcard: "envelope.fill"
+        case .carousel: "square.stack.3d.down.right"
+        case .cinema: "popcorn.fill"
         }
     }
 }
@@ -150,6 +156,20 @@ enum Mood: String, Codable, Titled {
     }
 }
 
+/// Besondere Folien zwischen den Collagen.
+enum Special: String, Codable, Titled {
+    case compare, quiz
+    var id: String { rawValue }
+    var title: String { switch self { case .compare: "Damals und heute"; case .quiz: "Quizfragen" } }
+}
+
+enum Evening: String, Codable, Titled {
+    case off, auto, on
+    var id: String { rawValue }
+    var title: String { switch self { case .off: "Aus"; case .auto: "Ab 21 Uhr"; case .on: "Immer" } }
+    func isOn(hour: Int = Calendar.current.component(.hour, from: .now)) -> Bool { self == .on || (self == .auto && (hour >= 21 || hour < 6)) }
+}
+
 // MARK: Einstellungen
 
 struct ShowSettings: Codable, Equatable {
@@ -192,6 +212,16 @@ struct ShowSettings: Codable, Equatable {
 
     var peopleSource = PeopleSource.auto
     var backgroundWork = true
+    var version = 3
+    var titles = true
+    var specials: Set<Special> = Set(Special.allCases)
+    var specialFrequency = Frequency.rare
+    var livePhotos = true
+    var evening = Evening.off
+    var tvMargin = 0.0
+    var tvTextSize = TextSize.normal
+    var world = ColorWorld.gold
+    var reminders = false
     var indexDuringShow = true
 
     /// Neue Felder bekommen ihren Standardwert, alte Einstellungen bleiben bei Updates erhalten.
@@ -205,7 +235,13 @@ struct ShowSettings: Codable, Equatable {
             // Nur übernehmen, was heute noch gültig ist.
             if let d = try? JSONSerialization.data(withJSONObject: attempt), (try? JSONDecoder().decode(ShowSettings.self, from: d)) != nil { merged = attempt }
         }
-        return (try? JSONSerialization.data(withJSONObject: merged)).flatMap { try? JSONDecoder().decode(ShowSettings.self, from: $0) } ?? fresh
+        guard var out = (try? JSONSerialization.data(withJSONObject: merged)).flatMap({ try? JSONDecoder().decode(ShowSettings.self, from: $0) }) else { return fresh }
+        if saved["version"] == nil {
+            // Wer vor Version 3 alles eingeschaltet hatte, bekommt auch die neuen Stile und Übergänge.
+            if out.styles.isSuperset(of: [.mosaic, .hero, .prints, .editorial, .film, .gallery]) { out.styles = fresh.styles }
+            if out.transitions.count >= 10 { out.transitions = fresh.transitions }
+        }
+        return out
     }
 
     static func load() -> ShowSettings { UserDefaults.standard.data(forKey: "settings").map(decode) ?? ShowSettings() }
@@ -228,6 +264,7 @@ enum ShowSource: Codable, Hashable {
     case all, favorites, onThisDay
     case album(String), year(Int), topic(Topic), place(String)
     case picked([String])
+    case search(String), trip(Date, Date)
 
     /// Eindeutiger Schlüssel, unter dem der Fortschritt gespeichert wird.
     var key: String {
@@ -240,6 +277,8 @@ enum ShowSource: Codable, Hashable {
         case .year(let y): "year:\(y)"
         case .topic(let t): "topic:" + t.rawValue
         case .place(let id): "place:" + id
+        case .search(let text): "search:" + text.lowercased()
+        case .trip(let a, let b): "trip:\(Int(a.timeIntervalSince1970))-\(Int(b.timeIntervalSince1970))"
         case .picked(let ids): "picked:\(ids.count):" + (ids.first ?? "")
         }
     }
@@ -329,10 +368,36 @@ struct ClipPlayback {
     let asset: AVAsset
     let range: CMTimeRange
     let aspect: CGFloat
+    /// Live-Fotos laufen in Schleife.
+    var loops = false
+}
+
+struct TitleCard { let title: String; let subtitle: String; var isOpening = false }
+
+struct Quiz: Equatable {
+    let question: String
+    let options: [String]
+    let answer: Int
+
+    /// Drei Jahre zur Auswahl, nie in der Zukunft.
+    static func year(_ year: Int, now: Int, using r: inout some RandomNumberGenerator) -> Quiz {
+        var years: Set<Int> = [year]
+        let near = Array((year - 6)...min(now, year + 6)).filter { $0 != year }.shuffled(using: &r)
+        for y in near where years.count < 3 { years.insert(y) }
+        let list = years.sorted()
+        return Quiz(question: "In welchem Jahr war das?", options: list.map(String.init), answer: list.firstIndex(of: year)!)
+    }
+
+    static func place(_ place: String, others: [String], using r: inout some RandomNumberGenerator) -> Quiz? {
+        let wrong = Array(Set(others).subtracting([place])).sorted().shuffled(using: &r).prefix(2)
+        guard wrong.count == 2 else { return nil }
+        let list = ([place] + wrong).shuffled(using: &r)
+        return Quiz(question: "Wo war das?", options: list, answer: list.firstIndex(of: place)!)
+    }
 }
 
 @MainActor @Observable final class Slide: Identifiable {
-    enum Content { case photos(CollageStyle), place(PlaceCard), clip(ClipPlayback) }
+    enum Content { case photos(CollageStyle), place(PlaceCard), clip(ClipPlayback), title(TitleCard), quiz(Quiz), compare(String, String) }
 
     let id = UUID()
     let content: Content
@@ -350,6 +415,12 @@ struct ClipPlayback {
     var atmosphere: Atmosphere?
     var caption: Caption?
     var miniMap: UIImage?
+    /// Bild hinter einer Titelkarte.
+    var poster: UIImage?
+    var picked: Int?
+    var isRevealed = false
+    /// Übergang steht fest, die Folie darf vorab aufgebaut werden.
+    @ObservationIgnored var isPrepared = false
     /// Werden erst beim Einblenden festgelegt, damit die KI noch mitreden kann.
     var transition = SlideTransition.fade
     var order = 0
@@ -362,13 +433,28 @@ struct ClipPlayback {
         seed = .random(in: 0...UInt64.max)
     }
 
+    /// Symbol und Kurztext für die Fernbedienung.
+    var label: (symbol: String, text: String) {
+        switch content {
+        case .photos(let s): (s.symbol, caption?.title ?? info.title)
+        case .place(let p): ("globe.europe.africa.fill", p.name)
+        case .clip: ("video.fill", info.title)
+        case .title(let t): ("textformat", t.title)
+        case .quiz(let q): ("questionmark.bubble.fill", q.question)
+        case .compare(let a, let b): ("clock.arrow.2.circlepath", "\(a) und \(b)")
+        }
+    }
+
     var style: CollageStyle? { if case .photos(let s) = content { s } else { nil } }
 
     func duration(_ standard: Double) -> Double {
         switch content {
         case .photos: standard
-        case .place: 9
-        case .clip(let c): max(3, c.range.duration.seconds)
+        case .place: 11
+        case .clip(let c): c.loops ? standard : max(3, c.range.duration.seconds)
+        case .title(let t): t.isOpening ? 4.5 : 4
+        case .quiz: max(standard, 13)
+        case .compare: standard + 2
         }
     }
 

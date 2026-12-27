@@ -1,16 +1,21 @@
 import SwiftUI
 
-/// Eine Folie auf der Bühne. Sie blendet sich genau einmal ein und bleibt danach liegen, bis die
-/// nächste sie ganz verdeckt hat – so ist zwischen zwei Folien nie Schwarz zu sehen.
+/// Eine Folie auf der Bühne. Sie entsteht fertig unter der laufenden, blendet sich dann genau einmal
+/// ein und bleibt liegen, bis die nächste sie verdeckt hat – dazwischen ist nie Schwarz zu sehen.
 struct StageLayer<Content: View>: View {
     let kind: SlideTransition
+    /// `false`, solange die Folie verdeckt vorgeladen wird.
+    let isLive: Bool
     @ViewBuilder let content: Content
     @State private var p: CGFloat = 0
 
     var body: some View {
-        content.modifier(Reveal(p: p, kind: kind))
-            .onAppear { withAnimation(.smooth(duration: kind.duration)) { p = 1 } }
+        content.modifier(Reveal(p: isLive ? p : 1, kind: kind))
+            .onAppear { if isLive { reveal() } }
+            .onChange(of: isLive) { if isLive { reveal() } }
     }
+
+    private func reveal() { withAnimation(.smooth(duration: kind.duration)) { p = 1 } }
 }
 
 private struct Reveal: ViewModifier, Animatable {
@@ -32,6 +37,20 @@ private struct Reveal: ViewModifier, Animatable {
         case .wipe:
             content.mask {
                 LinearGradient(stops: [.init(color: .black, location: p * 1.4 - 0.4), .init(color: .clear, location: p * 1.4)], startPoint: .leading, endPoint: .trailing)
+            }
+        case .heart: content.mask { GeometryReader { g in Image(systemName: "heart.fill").resizable().scaledToFit().frame(width: hypot(g.size.width, g.size.height) * 2.6 * p * p).position(x: g.size.width / 2, y: g.size.height / 2) } }
+        case .curtain:
+            content.mask { GeometryReader { g in Rectangle().frame(width: (g.size.width + 60) * p).blur(radius: 18 * q).position(x: g.size.width / 2, y: g.size.height / 2) } }
+        case .tiles:
+            content.mask {
+                Canvas { c, size in
+                    let nx = size.width > size.height ? 8 : 5, ny = size.width > size.height ? 5 : 9
+                    for x in 0..<nx { for y in 0..<ny {
+                        let wait = Double((x * 7 + y * 13) % 11) / 11 * 0.6, t = min(1, max(0, (p - wait) / 0.4))
+                        let w = size.width / CGFloat(nx), h = size.height / CGFloat(ny)
+                        c.fill(Path(CGRect(x: (CGFloat(x) + 0.5) * w - (w + 1) * t / 2, y: (CGFloat(y) + 0.5) * h - (h + 1) * t / 2, width: (w + 1) * t, height: (h + 1) * t)), with: .color(.black))
+                    } }
+                }
             }
         case .blinds:
             content.mask {

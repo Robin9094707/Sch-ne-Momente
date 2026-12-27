@@ -18,14 +18,39 @@ import SwiftUI
         didSet {
             guard settings != oldValue else { return }
             settings.save()
-            music.apply(settings)
+            music.apply(live)
             guard isActive else { return }
+            Look.shared.world = settings.world
             if settings.photosPerCollage != oldValue.photosPerCollage || settings.styles != oldValue.styles || settings.effects != oldValue.effects || settings.effectFrequency != oldValue.effectFrequency { discardStock() }
             if settings.order != oldValue.order || settings.fromYear != oldValue.fromYear || settings.toYear != oldValue.toYear || settings.videos != oldValue.videos { Task { await arrange(); discardStock() } }
         }
     }
+    /// Fertiger Abend, der die eigenen Einstellungen nur überlagert.
+    var program: Program? {
+        didSet {
+            guard program != oldValue else { return }
+            music.apply(live)
+            if isActive { Task { await arrange(); discardStock() } }
+        }
+    }
+    /// Was gerade wirklich gilt.
+    var live: ShowSettings { program?.applied(to: settings) ?? settings }
+
+    /// Wartet unsichtbar unter der laufenden Folie: Karten, Videos und große Bilder sind dadurch
+    /// fertig geladen, bevor sie zu sehen sind.
+    private(set) var upcoming: Slide?
+    var queue: [Slide] { ready }
+
+    struct Lens: Equatable { var scale: CGFloat = 1; var anchor = UnitPoint.center }
+    /// Ausschnitt, den die Fernbedienung auf dem Fernseher vergrößert.
+    var lens = Lens() { didSet { if lens.scale > 1.05, oldValue.scale <= 1.05 { heldFor = Date.now.timeIntervalSince(slideStarted) } else if lens.scale <= 1.05, oldValue.scale > 1.05 { slideStarted = Date.now - heldFor } } }
+    struct Reaction: Identifiable { let id = UUID(); let symbol: String; let x = Double.random(in: 0.12...0.88); let start = Date.now }
+    private(set) var reactions: [Reaction] = []
+    private(set) var score = (right: 0, total: 0)
+
     /// Größe des Ausgabebildschirms in Pixeln (Fernseher oder Gerät).
     @ObservationIgnored var canvas = CGSize(width: 1920, height: 1080)
+    @ObservationIgnored var placeNames: () -> [String] = { [] }
     @ObservationIgnored var namesOn: ([PHAsset]) async -> [String] = { _ in [] }
 
     let captions = CaptionService()
@@ -51,21 +76,34 @@ import SwiftUI
     private var sinceVideo = 3
     private var recentTitles: [String] = []
     private var resuming: [String] = []
+    private var hasPhotos = false
+    #if DEBUG
+    private var samples: [SlideItem] = []
+    #endif
+    private var sinceSpecial = 0
+    private var lastDate: Date?
 
     init(index: IndexCenter) { self.index = index }
 
     // MARK: Steuerung
 
-    func start(_ assets: [PHAsset], clips: [String: Set<Int>], session new: ShowSession) {
-        end()
+    func start(_ assets: [PHAsset], clips: [String: Set<Int>], session new: ShowSession, cover: PHAsset? = nil) {
+        // Läuft schon etwas, bleibt es liegen, bis der neue Vorspann es überdeckt.
+        let previous = current, wasPlaying = isActive, timer = endsAt
+        end(keepsMusic: wasPlaying && !assets.isEmpty)
         guard !assets.isEmpty else { problem = "Hier gibt es noch keine passenden Fotos."; return }
-        isActive = true; isPaused = false; problem = nil; shown = 0; sinceVideo = 3; lastPlace = nil
+        isActive = true; isPaused = false; problem = nil; sinceVideo = 3; lastPlace = nil; lastDate = nil; hasPhotos = false; sinceSpecial = 0; score = (0, 0); endsAt = timer; current = previous
         pool = assets; clipFilter = clips
         resuming = new.last
         session = new
         session?.total = eligible().count
         sessions.update(session!)
-        music.start(settings)
+        if wasPlaying { music.apply(live) } else { music.start(live) }
+        // Der Vorspann braucht nichts zu laden. Dahinter entstehen in Ruhe die ersten Folien.
+        let count = session!.total, resumes = !new.seen.isEmpty
+        let opening = Slide(content: .title(TitleCard(title: new.title, subtitle: resumes ? "Weiter geht’s bei Bild \((new.seen.count + 1).formatted()) von \(count.formatted())" : count == 1 ? "Ein Bild" : "\(count.formatted()) Bilder und Filme", isOpening: true)), showsInfo: false)
+        show(opening)
+        if let cover { Task { if let r = await ImageLoader.shared.load(cover, maxPixel: 1400, timeout: 3) { withAnimation(.smooth(duration: 1.2)) { opening.poster = r.image } } } }
         tasks = [Task { await arrange(); await produce() }, Task { await direct() }]
     }
 
@@ -75,13 +113,13 @@ import SwiftUI
         Task { await sessions.save() }
     }
 
-    private func end() {
+    private func end(keepsMusic: Bool = false) {
         tasks.forEach { $0.cancel() }
-        tasks = []; ready = []; history = []; pool = []; moments = []; queued = []; reserve = []; generation += 1
+        tasks = []; ready = []; upcoming = nil; history = []; pool = []; moments = []; queued = []; reserve = []; generation += 1
         isActive = false; endsAt = nil; isCatchingUp = false
-        current = nil; outgoing = nil; session = nil
+        current = nil; outgoing = nil; session = nil; lens = Lens(); reactions = []
         captions.cancel()
-        music.stop()
+        if !keepsMusic { music.stop() }
     }
 
     /// Neue Treffer aus der laufenden Analyse einreihen.
@@ -97,6 +135,33 @@ import SwiftUI
         guard history.count > 1 else { return }
         ready.insert(history.removeLast(), at: 0)
         show(history.removeLast())
+    }
+
+    /// Springt direkt zu einer Folie aus der Vorschau.
+    func jump(to slide: Slide) {
+        guard let i = ready.firstIndex(where: { $0.id == slide.id }) else { return }
+        ready.remove(at: i); show(slide)
+    }
+
+    /// Zeigt ein einzelnes Bild der Collage sofort groß.
+    func spotlight(_ item: SlideItem) {
+        show(Slide(content: .photos(.hero), items: [item], backdrop: current?.backdrop, tone: current?.tone ?? Tone(), showsInfo: false, mood: current?.mood ?? .calm))
+    }
+
+    func react(_ symbol: String) {
+        let r = Reaction(symbol: symbol)
+        reactions = (reactions + [r]).suffix(24)
+        Task { try? await Task.sleep(for: .seconds(4.5)); reactions.removeAll { $0.id == r.id } }
+    }
+
+    func answer(_ i: Int) {
+        guard let slide = current, case .quiz(let q) = slide.content, !slide.isRevealed else { return }
+        slide.picked = i
+        score.total += 1
+        if i == q.answer { score.right += 1; for _ in 0..<8 { react("🎉") } }
+        withAnimation(.bouncy) { slide.isRevealed = true }
+        // Noch kurz die Lösung genießen, dann geht es weiter.
+        slideStarted = Date.now - max(0, slide.duration(live.duration) - 5)
     }
 
     func togglePause() {
@@ -127,19 +192,19 @@ import SwiftUI
 
     // MARK: Vorrat
 
-    private func discardStock() { ready.removeAll(); generation += 1; queued = session?.seen ?? [] }
+    private func discardStock() { ready.removeAll(); upcoming = nil; generation += 1; queued = session?.seen ?? [] }
 
     private func eligible() -> [PHAsset] {
         pool.filter { a in
             if sessions.blocked.contains(a.localIdentifier) { return false }
-            if settings.fromYear > 0 || settings.toYear > 0 {
+            if live.fromYear > 0 || live.toYear > 0 {
                 guard let d = a.creationDate else { return false }
                 let y = Calendar.current.component(.year, from: d)
-                if settings.fromYear > 0, y < settings.fromYear { return false }
-                if settings.toYear > 0, y > settings.toYear { return false }
+                if live.fromYear > 0, y < live.fromYear { return false }
+                if live.toYear > 0, y > live.toYear { return false }
             }
-            if a.mediaType == .video { return settings.videos != .off && !clips(of: a).isEmpty }
-            return !(settings.skipDocuments && index.insights[a.localIdentifier]?.isDocument == true)
+            if a.mediaType == .video { return live.videos != .off && !clips(of: a).isEmpty }
+            return !(live.skipDocuments && index.insights[a.localIdentifier]?.isDocument == true)
         }
     }
 
@@ -159,7 +224,7 @@ import SwiftUI
             session?.restart(); session?.rounds += 1
             queued = []; open = all
         }
-        let list = await Moments.arrange(open, order: settings.order)
+        let list = await Moments.arrange(open, order: live.order)
         guard isActive else { return }
         moments = list
         if !resuming.isEmpty {
@@ -179,7 +244,7 @@ import SwiftUI
             guard !Task.isCancelled else { return }
             if made.isEmpty {
                 failures += 1
-                if failures == 8, current == nil, reserve.isEmpty { problem = "Die Fotos lassen sich gerade nicht aus iCloud laden. Prüfe bitte die Internetverbindung." }
+                if failures == 8, !hasPhotos, reserve.isEmpty { problem = "Die Fotos lassen sich gerade nicht aus iCloud laden. Prüfe bitte die Internetverbindung." }
                 try? await Task.sleep(for: .milliseconds(failures > 4 ? 3000 : 50))
                 continue
             }
@@ -192,7 +257,7 @@ import SwiftUI
 
     /// Hängt irgendetwas (iCloud, Karten, Vision), wird diese Folie aufgegeben und sofort die nächste begonnen.
     private func composeInTime() async -> [Slide] {
-        let isFirst = current == nil && ready.isEmpty
+        let isFirst = !hasPhotos && ready.isEmpty
         return await withCheckedContinuation { c in
             let once = Once(c)
             let work = Task { once.resume(await compose(isFirst: isFirst)) }
@@ -201,7 +266,7 @@ import SwiftUI
     }
 
     /// Gibt bei Speichermangel die Reserve frei, behält aber genug zum Weiterspielen.
-    func trimMemory() { reserve = reserve.suffix(3); if ready.count > 1 { ready.removeLast(ready.count - 1) } }
+    func trimMemory() { reserve = reserve.suffix(3); if ready.count > 1 { ready.removeLast(ready.count - 1) }; if upcoming?.id != ready.first?.id { upcoming = nil } }
 
     private func direct() async {
         while !Task.isCancelled {
@@ -210,7 +275,11 @@ import SwiftUI
                 if end.timeIntervalSinceNow < 20 { music.fadeAway(end.timeIntervalSinceNow) }
             }
             if let slide = current {
-                if !isPaused, Date.now.timeIntervalSince(slideStarted) >= slide.duration(settings.duration) { advance() }
+                let left = slide.duration(live.duration) - Date.now.timeIntervalSince(slideStarted)
+                if case .quiz = slide.content, !slide.isRevealed, left < 5 { withAnimation(.bouncy) { slide.isRevealed = true } }
+                if !isPaused, lens.scale <= 1.05, left <= 0 { advance() }
+                // Die nächste Folie rechtzeitig unter der laufenden aufbauen.
+                else if upcoming == nil, outgoing == nil, left < 6, let next = ready.first { prepare(next); upcoming = next }
             } else if !ready.isEmpty { show(ready.removeFirst()) }
             try? await Task.sleep(for: .milliseconds(100))
         }
@@ -223,40 +292,49 @@ import SwiftUI
 
     private func improvise() -> Slide? {
         guard !reserve.isEmpty else { return nil }
-        let count = min(reserve.count, settings.photosPerCollage > 0 ? settings.photosPerCollage : [1, 2, 3, 4].randomElement()!)
+        let count = min(reserve.count, live.photosPerCollage > 0 ? live.photosPerCollage : [1, 2, 3, 4].randomElement()!)
         let items = Array(reserve.shuffled().prefix(count))
         let source = history.last { s in s.items.contains { $0.id == items[0].id } }
         return Slide(content: .photos(pickStyle(items)), items: items, backdrop: source?.backdrop ?? current?.backdrop, tone: source?.tone ?? Tone(), showsInfo: false, assetIDs: [], mood: current?.mood ?? .calm)
     }
 
+    private func prepare(_ slide: Slide) {
+        guard !slide.isPrepared else { return }
+        slide.isPrepared = true
+        let wanted = live.moodDirects ? SlideTransition.matching(slide.mood) : Array(live.transitions)
+        slide.transition = Director.pick(live.transitions, preferring: wanted, avoiding: lastTransitions) ?? .fade
+        lastTransitions = (lastTransitions + [slide.transition]).suffix(2)
+    }
+
     private func show(_ slide: Slide) {
-        problem = nil
+        problem = nil; upcoming = nil; lens = Lens()
         slideStarted = .now; heldFor = 0; shown += 1
         slide.order = shown
-        let wanted = settings.moodDirects ? SlideTransition.matching(slide.mood) : Array(settings.transitions)
-        slide.transition = Director.pick(settings.transitions, preferring: wanted, avoiding: lastTransitions) ?? .fade
-        lastTransitions = (lastTransitions + [slide.transition]).suffix(2)
-        history.append(slide)
+        prepare(slide)
+        if !slide.items.isEmpty { hasPhotos = true }
+        if case .title(let t) = slide.content, t.isOpening {} else { history.append(slide) }
         if history.count > 5 { history.removeFirst() }
         reserve = (reserve + slide.items.filter { i in !reserve.contains { $0.id == i.id } }).suffix(8)
         outgoing = current?.id == slide.id ? nil : current
         current = slide
         Task { try? await Task.sleep(for: .seconds(slide.transition.duration + 0.8)); if current?.id == slide.id { outgoing = nil } }
         music.follow(slide.mood)
-        if case .clip = slide.content { music.duck(settings.clipSound) } else { music.duck(false) }
+        if case .clip(let c) = slide.content, !c.loops { music.duck(live.clipSound) } else { music.duck(false) }
+        NowPlaying.shared.update(title: slide.label.text, show: session?.title ?? "", image: slide.items.first?.image)
         if !slide.assetIDs.isEmpty, session != nil { session!.markSeen(slide.assetIDs, showing: slide.items.isEmpty ? nil : slide.items.map(\.id)); sessions.update(session!) }
     }
 
     // MARK: Zusammenstellen
 
     private func pickStyle(_ items: [SlideItem]) -> CollageStyle {
-        let allowed = CollageStyle.allCases.filter { settings.styles.contains($0) }
+        let allowed = CollageStyle.allCases.filter { live.styles.contains($0) }
         if items.count == 1 {
-            let single = allowed.filter { $0 == .hero || $0 == .prints || $0 == .editorial }
-            return allowed.contains(.hero) && Double.random(in: 0..<1) < 0.75 ? .hero : single.randomElement() ?? .hero
+            let single = allowed.filter { [.hero, .prints, .editorial, .postcard, .cinema].contains($0) }
+            return allowed.contains(.hero) && Double.random(in: 0..<1) < 0.4 ? .hero : single.randomElement() ?? .hero
         }
-        var options = allowed.filter { $0 != .hero }
-        if items.count < 3 { options.removeAll { $0 == .film } }
+        var options = allowed.filter { $0 != .hero && $0 != .cinema }
+        if items.count > 2 { options.removeAll { $0 == .postcard } }
+        if items.count < 3 { options.removeAll { $0 == .film || $0 == .carousel } }
         if items.count > 6 { options.removeAll { $0 == .gallery || $0 == .prints } }
         let fresh = options.filter { !lastStyles.contains($0) }
         let style = (fresh.isEmpty ? options : fresh).randomElement() ?? .mosaic
@@ -268,13 +346,13 @@ import SwiftUI
     private func takeCandidates(_ wanted: Int) async -> [PHAsset] {
         if moments.isEmpty { await arrange() }
         var out: [PHAsset] = []
-        let mixes = settings.photosPerCollage > 0 || settings.order == .random
+        let mixes = live.photosPerCollage > 0 || live.order == .random
         while out.count < wanted, !moments.isEmpty {
             guard let first = moments[0].first else { moments.removeFirst(); continue }
             if first.mediaType == .video {
                 if !out.isEmpty { break }
                 moments[0].removeFirst()
-                if sinceVideo < settings.videos.spacing {
+                if sinceVideo < live.videos.spacing {
                     // Noch zu früh für das nächste Video: später zeigen.
                     if moments.contains(where: { $0.contains { $0.mediaType == .image } }) { moments.append([first]); continue }
                 }
@@ -291,8 +369,8 @@ import SwiftUI
     }
 
     private func compose(isFirst: Bool) async -> [Slide] {
-        var count = settings.photosPerCollage > 0 ? settings.photosPerCollage : isFirst ? 3 : [1, 1, 2, 3, 3, 4, 4, 5, 5, 6].randomElement()!
-        let extra = settings.smartSelection && !isFirst ? max(1, count / 2) : 0
+        var count = live.photosPerCollage > 0 ? live.photosPerCollage : isFirst ? 3 : [1, 1, 2, 3, 3, 4, 4, 5, 5, 6].randomElement()!
+        let extra = live.smartSelection && !isFirst ? max(1, count / 2) : 0
         let candidates = await takeCandidates(count + extra)
         guard let first = candidates.first else { return [] }
         if first.mediaType == .video { return await composeClip(first).map { [$0] } ?? [] }
@@ -313,10 +391,10 @@ import SwiftUI
         }
         func rank(_ i: Int) -> Float {
             guard let a = judged[i]?.0 else { return -9 }
-            return (settings.smartSelection ? a.score : 0) + (candidates[i].isFavorite ? 0.6 : 0) - (a.isDocument ? 1.5 : 0)
+            return (live.smartSelection ? a.score : 0) + (candidates[i].isFavorite ? 0.6 : 0) - (a.isDocument ? 1.5 : 0)
         }
         var chosen = judged.keys.sorted { (rank($0), -$0) > (rank($1), -$1) }
-        if settings.skipDocuments { let good = chosen.filter { judged[$0]?.0.isDocument != true }; if !good.isEmpty { chosen = good } }
+        if live.skipDocuments { let good = chosen.filter { judged[$0]?.0.isDocument != true }; if !good.isEmpty { chosen = good } }
         count = min(count, chosen.count)
         guard count > 0 else { return [] }
         // Was aussortiert wurde, gilt als erledigt und kommt erst in der nächsten Runde wieder.
@@ -339,7 +417,7 @@ import SwiftUI
         let mood = Mood.guess(tags: tags, tone: lead.0.tone, date: date)
 
         // 3. Hin und wieder ein lokaler Fotoeffekt, immer einheitlich für die ganze Folie.
-        let effect = !isFirst && Double.random(in: 0..<1) < settings.effectFrequency.chance ? Director.pick(settings.effects, preferring: PhotoEffect.matching(mood), avoiding: []) : nil
+        let effect = !isFirst && Double.random(in: 0..<1) < live.effectFrequency.chance ? Director.pick(live.effects, preferring: PhotoEffect.matching(mood), avoiding: []) : nil
         var items: [SlideItem] = []
         for i in chosen {
             guard var image = loaded[i]?.image else { continue }
@@ -349,23 +427,93 @@ import SwiftUI
         guard !items.isEmpty else { return [] }
         let style = pickStyle(items)
         async let backdrop = PhotoAnalyzer.backdrop(lead.1)
-        let cutout = style == .hero && settings.depth && !isFirst ? await PhotoAnalyzer.cutout(items[0].image) : nil
+        let cutout = style == .hero && live.depth && !isFirst ? await PhotoAnalyzer.cutout(items[0].image) : nil
         let info = await makeInfo(assets, isFirst: isFirst)
-        let showsInfo = switch settings.info { case .always: true; case .off: false; case .sometimes: Int.random(in: 0..<3) == 0 }
-        let atmosphere = Double.random(in: 0..<1) < settings.atmosphere.chance ? Atmosphere.matching(mood, tags: tags) : nil
+        let showsInfo = switch live.info { case .always: true; case .off: false; case .sometimes: Int.random(in: 0..<3) == 0 }
+        let atmosphere = Double.random(in: 0..<1) < live.atmosphere.chance ? Atmosphere.matching(mood, tags: tags) : nil
         let slide = Slide(content: .photos(style), items: items, backdrop: await backdrop, tone: lead.0.tone, showsInfo: showsInfo, cutout: cutout,
                           assetIDs: items.map(\.id) + dropped, date: date, info: info, mood: mood, atmosphere: atmosphere)
-        return (isFirst ? [] : await flight(to: assets, info: info)) + [slide]
+        var out: [Slide] = []
+        if !isFirst { out = await flight(to: assets, info: info); if out.isEmpty, let c = chapter(date, info: info, poster: items[0].image) { out = [c] } }
+        lastDate = date
+        out.append(await alive(slide) ?? slide)
+        sinceSpecial += 1
+        if !isFirst, live.specialFrequency != .off, sinceSpecial >= (program == .quiz ? 1 : live.specialFrequency.spacing), let s = await composeSpecial() { out.append(s); sinceSpecial = 0 }
+        return out
+    }
+
+    /// Zwischentitel, wenn die Reise durch die Zeit einen Sprung macht.
+    private func chapter(_ date: Date?, info: SlideInfo, poster: UIImage) -> Slide? {
+        guard live.titles, live.order != .random, let date, let lastDate, abs(date.timeIntervalSince(lastDate)) > 40 * 86400 else { return nil }
+        let de = Locale(identifier: "de_DE"), newYear = !Calendar.current.isDate(date, equalTo: lastDate, toGranularity: .year)
+        guard live.order == .oldest || live.order == .newest ? newYear : Double.random(in: 0..<1) < 0.2 else { return nil }
+        let month = date.formatted(.dateTime.month(.wide).year().locale(de)), place = info.coordinate == nil ? nil : info.title.components(separatedBy: ",")[0]
+        let slide = Slide(content: .title(TitleCard(title: live.order == .oldest || live.order == .newest ? date.formatted(.dateTime.year()) : place ?? month, subtitle: place == nil ? "" : month)), showsInfo: false, date: date, mood: .nostalgic)
+        slide.poster = poster
+        return slide
+    }
+
+    /// Ein einzelnes Live-Foto bewegt sich.
+    private func alive(_ slide: Slide) async -> Slide? {
+        guard live.livePhotos, slide.style == .hero, slide.items.count == 1, slide.items[0].asset.mediaSubtypes.contains(.photoLive), Bool.random(),
+              let video = await ImageLoader.shared.livePhoto(slide.items[0].asset), let length = try? await video.load(.duration), length.seconds > 0.8 else { return nil }
+        let clip = ClipPlayback(asset: video, range: CMTimeRange(start: .zero, duration: length), aspect: slide.items[0].aspect, loops: true)
+        return Slide(content: .clip(clip), items: slide.items, backdrop: slide.backdrop, tone: slide.tone, showsInfo: slide.showsInfo, assetIDs: slide.assetIDs, date: slide.date, info: slide.info, mood: slide.mood, atmosphere: slide.atmosphere)
+    }
+
+    private func composeSpecial() async -> Slide? {
+        switch live.specials.randomElement() {
+        case .compare: await composeCompare()
+        case .quiz: await composeQuiz()
+        case nil: nil
+        }
+    }
+
+    private func composeQuiz() async -> Slide? {
+        let photos = eligible().filter { $0.mediaType == .image && $0.creationDate != nil }
+        let nice = photos.filter { (index.insights[$0.localIdentifier]?.score ?? 0) > 0.2 }
+        guard let asset = (nice.isEmpty ? photos : nice).randomElement(), let date = asset.creationDate, let r = await ImageLoader.shared.load(asset, maxPixel: max(canvas.width, canvas.height) * 0.9, timeout: 8) else { return nil }
+        var random = SystemRandomNumberGenerator(), quiz = Quiz.year(Calendar.current.component(.year, from: date), now: Calendar.current.component(.year, from: .now), using: &random)
+        if Bool.random(), let l = asset.location, let name = Places.shared.known(l.coordinate), let q = Quiz.place(name.components(separatedBy: ",")[0], others: placeNames(), using: &random) { quiz = q }
+        let slide = Slide(content: .quiz(quiz), items: [SlideItem(asset: asset, image: r.image, focus: index.insights[asset.localIdentifier]?.focus)], backdrop: await PhotoAnalyzer.backdrop(r.image), showsInfo: false, date: date, mood: .joyful)
+        slide.info.title = quiz.question
+        return slide
+    }
+
+    /// Dieselben Menschen oder derselbe Ort, Jahre später.
+    private func composeCompare() async -> Slide? {
+        let photos = eligible().filter { $0.mediaType == .image && $0.creationDate != nil }.shuffled()
+        let year = { (a: PHAsset) in Calendar.current.component(.year, from: a.creationDate!) }
+        var pair: (PHAsset, PHAsset)?
+        if case .people(let ids, _)? = session?.source, ids.count == 1 {
+            let faces = photos.filter { (1...3).contains(index.insights[$0.localIdentifier]?.faces ?? 0) }
+            if let old = faces.min(by: { year($0) < year($1) }), let late = faces.first(where: { year($0) - year(old) >= 3 }), let early = faces.first(where: { year(late) - year($0) >= 3 }) { pair = (early, late) }
+        } else {
+            for a in photos.prefix(60) {
+                guard let l = a.location else { continue }
+                if let b = photos.first(where: { abs(year($0) - year(a)) >= 2 && ($0.location.map { $0.distance(from: l) < 3000 } ?? false) }) { pair = year(a) < year(b) ? (a, b) : (b, a); break }
+            }
+        }
+        guard let (a, b) = pair else { return nil }
+        let edge = max(canvas.width, canvas.height) * 0.7
+        async let x = ImageLoader.shared.load(a, maxPixel: edge, timeout: 8)
+        async let y = ImageLoader.shared.load(b, maxPixel: edge, timeout: 8)
+        guard let left = await x, let right = await y else { return nil }
+        let items = [(a, left), (b, right)].map { SlideItem(asset: $0.0, image: $0.1.image, focus: index.insights[$0.0.localIdentifier]?.focus) }
+        let slide = Slide(content: .compare(String(year(a)), String(year(b))), items: items, backdrop: await PhotoAnalyzer.backdrop(left.image), showsInfo: false, date: a.creationDate, mood: .nostalgic)
+        slide.info.title = "Damals und heute"
+        if let l = b.location, let name = Places.shared.known(l.coordinate) { slide.info.subtitle = name }
+        return slide
     }
 
     /// Kartenflug, wenn die Reise an einen neuen Ort führt.
     private func flight(to assets: [PHAsset], info: SlideInfo) async -> [Slide] {
         guard let location = assets.compactMap(\.location).first else { return [] }
         let isNew = lastPlace.map { $0.distance(from: location) > 25_000 } ?? true
-        guard isNew, settings.showPlaces, let name = Places.shared.known(location.coordinate) else { return [] }
+        guard isNew, live.showPlaces, let name = Places.shared.known(location.coordinate) else { return [] }
         lastPlace = location
         // Lädt schon die kleine Karte nicht, fehlt das Netz – dann lieber kein Flug.
-        guard Double.random(in: 0..<1) < settings.mapFlights.chance, let poster = await Places.shared.map(location.coordinate) else { return [] }
+        guard Double.random(in: 0..<1) < live.mapFlights.chance, let poster = await Places.shared.map(location.coordinate) else { return [] }
         let card = PlaceCard(coordinate: location.coordinate, name: name, date: Self.describe(assets.compactMap(\.creationDate).sorted()), seed: .random(in: 0...UInt64.max))
         let slide = Slide(content: .place(card), date: assets[0].creationDate, info: info, mood: .adventure)
         slide.miniMap = poster
@@ -379,10 +527,10 @@ import SwiftUI
         sinceVideo = 0
         let real = CGRect(origin: .zero, size: size).applying(turn)
         let still = await ImageLoader.shared.load(video, maxPixel: 1400, timeout: 4)?.image
-        let range = CMTimeRange(start: CMTime(seconds: clip.start, preferredTimescale: 600), duration: CMTime(seconds: min(clip.length, settings.clipLength), preferredTimescale: 600))
+        let range = CMTimeRange(start: CMTime(seconds: clip.start, preferredTimescale: 600), duration: CMTime(seconds: min(clip.length, live.clipLength), preferredTimescale: 600))
         var backdrop: UIImage?
         if let still { backdrop = await PhotoAnalyzer.backdrop(still) }
-        return Slide(content: .clip(ClipPlayback(asset: asset, range: range, aspect: abs(real.width) / max(1, abs(real.height)))), items: still.map { [SlideItem(asset: video, image: $0, focus: nil)] } ?? [], backdrop: backdrop, showsInfo: settings.info != .off,
+        return Slide(content: .clip(ClipPlayback(asset: asset, range: range, aspect: abs(real.width) / max(1, abs(real.height)))), items: still.map { [SlideItem(asset: video, image: $0, focus: nil)] } ?? [], backdrop: backdrop, showsInfo: live.info != .off,
                      assetIDs: [video.localIdentifier], date: video.creationDate, info: await makeInfo([video], isFirst: false), mood: Mood.guess(tags: [], tone: Tone(), date: video.creationDate))
     }
 
@@ -393,7 +541,7 @@ import SwiftUI
         let dates = assets.compactMap(\.creationDate).sorted()
         let when = Self.describe(dates)
         var place: String?
-        if settings.showPlaces {
+        if live.showPlaces {
             // Kommen die Bilder von verschiedenen Orten, werden bis zu drei genannt.
             var spots: [CLLocation] = []
             for l in assets.compactMap(\.location) where !spots.contains(where: { $0.distance(from: l) < 30_000 }) { spots.append(l) }
@@ -406,7 +554,7 @@ import SwiftUI
         info.title = place ?? when
         let isSameTime = dates.first.map { a in dates.last.map { Calendar.current.isDate(a, equalTo: $0, toGranularity: .year) } ?? true } ?? false
         info.subtitle = [place == nil ? nil : when, isSameTime ? dates.first.flatMap { Self.ago($0) } : nil].compactMap { $0 }.joined(separator: "  ·  ")
-        if settings.showCamera, assets.count <= 2, assets[0].mediaType == .image, !isFirst { info.camera = await ImageLoader.shared.camera(of: assets[0]) }
+        if live.showCamera, assets.count <= 2, assets[0].mediaType == .image, !isFirst { info.camera = await ImageLoader.shared.camera(of: assets[0]) }
         return info
     }
 
@@ -431,11 +579,11 @@ import SwiftUI
 
     /// Ergänzt Karte und KI-Text im Hintergrund. Die Folie wartet darauf nie.
     private func describe(_ slide: Slide) {
-        if settings.miniMap, let c = slide.info.coordinate, slide.showsInfo {
+        if live.miniMap, let c = slide.info.coordinate, slide.showsInfo {
             Task { if let map = await Places.shared.map(c) { withAnimation(.smooth(duration: 0.8)) { slide.miniMap = map } } }
         }
-        guard settings.ai != .off, slide.showsInfo, !slide.items.isEmpty else { return }
-        let settings = settings, assets = slide.items.map(\.asset)
+        guard live.ai != .off, slide.showsInfo, !slide.items.isEmpty else { return }
+        let settings = live, assets = slide.items.map(\.asset)
         Task {
             var facts = CaptionPrompt.Facts()
             facts.place = slide.info.coordinate == nil ? nil : slide.info.title
@@ -448,7 +596,7 @@ import SwiftUI
             facts.recentTitles = recentTitles
             guard let answer = await captions.caption(images: slide.items.map(\.image), facts: facts, settings: settings) else { return }
             recentTitles = (recentTitles + [answer.caption.title]).suffix(8)
-            if settings.moodDirects, let mood = answer.mood { slide.mood = mood }
+            if live.moodDirects, let mood = answer.mood { slide.mood = mood }
             withAnimation(.smooth(duration: 1)) { slide.caption = answer.caption }
         }
     }
@@ -456,6 +604,15 @@ import SwiftUI
 
 #if DEBUG
 extension ShowEngine {
+    private func all(_ assets: [PHAsset]) -> [(String, Slide)] {
+        let items = samples
+        guard items.count > 1 else { return [] }
+        let title = Slide(content: .title(TitleCard(title: "Barcelona", subtitle: "Juni 2021", isOpening: true)), showsInfo: false); title.poster = items[0].image
+        let quiz = Slide(content: .quiz(Quiz(question: "Wo war das?", options: ["Hamburg", "Barcelona", "München"], answer: 1)), items: [items[0]], showsInfo: false); quiz.isRevealed = true; quiz.picked = 1
+        let compare = Slide(content: .compare("2012", "2020"), items: Array(items.prefix(2)), showsInfo: false); compare.info.title = "Damals und heute"; compare.info.subtitle = "Barcelona, Spanien"
+        return [("titel", title), ("quiz", quiz), ("vergleich", compare)]
+    }
+
     /// Zeigt gezielt einen Kartenflug oder einen Videoausschnitt.
     func present(_ kind: String) async {
         let all = await PhotoLibrary.everything()
@@ -473,16 +630,23 @@ extension ShowEngine {
         var log: [String] = []
         for style in CollageStyle.allCases {
             settings.styles = [style]
-            settings.photosPerCollage = style == .hero ? 1 : 4
+            settings.photosPerCollage = [.hero, .cinema, .postcard].contains(style) ? 1 : 4
             queued = []
             await arrange()
             guard let slide = await compose(isFirst: false).last else { log.append("\(style.rawValue): leer"); continue }
+            samples = Array((samples + slide.items).suffix(6))
             log.append("\(style.rawValue): \(slide.items.count) Bilder, \(slide.mood.title), \(slide.info.title)")
             if let c = slide.info.coordinate { slide.miniMap = await Places.shared.map(c) }
             if style == .prints { slide.caption = Caption(title: "Ihr und das weite Land", text: "Wind im Haar und keine Eile, irgendwo anzukommen.") }
             let renderer = ImageRenderer(content: SlideView(slide: slide, size: CGSize(width: 1920, height: 1080), settings: settings, isStill: true).environment(\.locale, Locale(identifier: "de_DE")))
             try? renderer.uiImage?.pngData()?.write(to: folder.appending(path: "tv-\(style.rawValue).png"))
         }
+        let sample = all(assets)
+        for (name, slide) in sample {
+            let renderer = ImageRenderer(content: SlideView(slide: slide, size: CGSize(width: 1920, height: 1080), settings: settings, isStill: true).environment(\.locale, Locale(identifier: "de_DE")))
+            try? renderer.uiImage?.pngData()?.write(to: folder.appending(path: "tv-\(name).png"))
+        }
+        if let s = await composeCompare() { log.append("vergleich: \(s.label.text)") } else { log.append("vergleich: kein Paar") }
         try? log.joined(separator: "\n").data(using: .utf8)?.write(to: folder.appending(path: "fertig"))
         isActive = false
     }

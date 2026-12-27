@@ -25,11 +25,6 @@ import SwiftUI
     }
 }
 
-enum Theme {
-    static let gold = Color(red: 1, green: 0.78, blue: 0.5)
-    static let night = [Color(red: 0.10, green: 0.07, blue: 0.14), Color(red: 0.24, green: 0.11, blue: 0.20), Color(red: 0.42, green: 0.20, blue: 0.20), Color(red: 0.06, green: 0.06, blue: 0.13)]
-}
-
 struct RootView: View {
     @Environment(AppModel.self) private var model
 
@@ -39,11 +34,12 @@ struct RootView: View {
             case .authorized, .limited: MainView()
             default: WelcomeView()
             }
-            if model.show.isActive || model.show.problem != nil {
+            if (model.show.isActive && !(model.isRemoteHidden && model.tv != nil)) || model.show.problem != nil {
                 PlayerView().transition(.opacity.combined(with: .scale(scale: 1.04))).zIndex(1)
             }
         }
         .animation(.smooth(duration: 0.6), value: model.show.isActive)
+        .animation(.smooth(duration: 0.5), value: model.isRemoteHidden)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             model.deviceCanvas = CGSize(width: size.width * 3, height: size.height * 3)
         }
@@ -64,17 +60,30 @@ enum DebugLaunch {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-seed") { await seed() }
         if args.contains("-render") { await model.show.renderSamples(await PhotoLibrary.everything().filter { $0.mediaType == .image }, to: .documentsDirectory); return }
-        if let i = args.firstIndex(of: "-tab"), args.count > i + 1 { model.tab = ["people": .people, "discover": .discover, "settings": .settings][args[i + 1]] ?? .today }
+        if let i = args.firstIndex(of: "-tab"), args.count > i + 1 { model.tab = ["people": .people, "discover": .discover, "settings": .settings, "search": .search][args[i + 1]] ?? .today }
         if args.contains("-warten") {
             for _ in 0..<240 where model.index.state != .done { if case .failed = model.index.state { break }; try? await Task.sleep(for: .seconds(0.5)) }
             let i = model.index, tags = Set(i.insights.values.flatMap(\.tags)).sorted()
             try? "Index \(i.state) \(i.done)/\(i.total), \(i.insights.count) Fotos, Videos \(i.clips.mapValues { $0.map { "\($0.start)+\($0.length)" } }.values), Merkmale \(tags)".write(to: .documentsDirectory.appending(path: "index"), atomically: true, encoding: .utf8)
         }
+        if args.contains("-fernseher") { model.tv = CGSize(width: 1920, height: 1080) }
+        if args.contains("-film") {
+            model.film.start(title: "Testfilm", subtitle: "2019 – 2021", assets: await PhotoLibrary.everything(), insights: model.index.insights, settings: ShowSettings(), count: 3, music: .goldenestunde)
+            for _ in 0..<400 { if case .working = model.film.state { try? await Task.sleep(for: .seconds(0.5)) } else { break } }
+            var text = "\(model.film.state)"
+            if case .done(let url) = model.film.state {
+                try? FileManager.default.copyItem(at: url, to: .documentsDirectory.appending(path: "film.mp4"))
+                let a = AVURLAsset(url: url)
+                text = "Film \((try? await a.load(.duration).seconds) ?? 0) s, \((try? await a.loadTracks(withMediaType: .video).count) ?? 0) Bild, \((try? await a.loadTracks(withMediaType: .audio).count) ?? 0) Ton"
+            }
+            try? text.write(to: .documentsDirectory.appending(path: "filmtext"), atomically: true, encoding: .utf8)
+            return
+        }
         guard let i = args.firstIndex(of: "-autostart"), args.count > i + 2 else { return }
         var s = ShowSettings()
         s.styles = [CollageStyle(rawValue: args[i + 1]) ?? .mosaic]
         s.photosPerCollage = Int(args[i + 2]) ?? 0
-        s.duration = 6; s.videos = .off; s.mapFlights = .off
+        s.duration = 6; s.videos = .off; s.mapFlights = .off; s.specialFrequency = .off
         model.show.settings = s
         if ["place", "clip"].contains(args[i + 1]) { await model.show.present(args[i + 1]); return }
         await model.play(.all, title: "Alle Momente")

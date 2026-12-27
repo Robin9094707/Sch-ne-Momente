@@ -11,6 +11,8 @@ struct SettingsView: View {
             Form {
                 if !isSheet { Section { IndexStatus() } }
                 Section {
+                    link("Aussehen", "paintpalette.fill", .teal) { LookSettings() }
+                    link("Fernseher", "tv.fill", .cyan) { TVSettings() }
                     link("Collagen", "rectangle.3.group", .orange) { CollageSettings() }
                     link("Übergänge und Effekte", "wand.and.sparkles", .purple) { EffectSettings() }
                     link("Infos und Orte", "mappin.and.ellipse", .green) { InfoSettings() }
@@ -97,6 +99,55 @@ struct IndexStatus: View {
 
 // MARK: Seiten
 
+private struct LookSettings: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var show = model.show
+        Form {
+            Section("Farbwelt") {
+                ForEach(ColorWorld.allCases) { w in
+                    Button { withAnimation(.smooth) { show.settings.world = w } } label: {
+                        HStack(spacing: 14) {
+                            HStack(spacing: -8) { ForEach([w.night[1], w.night[2], w.accent], id: \.self) { Circle().fill($0).frame(width: 28, height: 28).overlay { Circle().strokeBorder(.white.opacity(0.3)) } } }
+                            Text(w.title)
+                            Spacer()
+                            if show.settings.world == w { Image(systemName: "checkmark").foregroundStyle(Theme.gold) }
+                        }
+                    }
+                    .foregroundStyle(.primary).accessibilityAddTraits(show.settings.world == w ? .isSelected : [])
+                }
+            }
+            Section {
+                Toggle("Tägliche Erinnerung", isOn: Binding(get: { show.settings.reminders }, set: { on in
+                    Task { let ok = on ? await Reminders.allow() : false; show.settings.reminders = ok; await Reminders.schedule(ok) }
+                }))
+            } footer: { Text("Morgens um halb zehn, aber nur an Tagen, an denen es früher schon Bilder gab.") }
+        }
+    }
+}
+
+private struct TVSettings: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var show = model.show
+        Form {
+            Section {
+                Choose("Schriftgröße", $show.settings.tvTextSize)
+                VStack(alignment: .leading) {
+                    LabeledContent("Rand", value: show.settings.tvMargin.formatted(.percent.precision(.fractionLength(0...1))))
+                    Slider(value: $show.settings.tvMargin, in: 0...0.06, step: 0.005) { Text("Rand") }
+                }
+            } footer: { Text("Schneidet dein Fernseher etwas vom Bild ab, erhöhe den Rand.") }
+            Section { Choose("Abendlicht", $show.settings.evening) } footer: { Text("Wärmere Farben und weniger Helligkeit, angenehm im dunklen Zimmer.") }
+            Section("Mit dem iPhone in der Hand") {
+                Label("Zieh die Vorschau mit zwei Fingern auf, dann wächst das Bild auch auf dem Fernseher.", systemImage: "arrow.up.left.and.arrow.down.right")
+                Label("Schick Herzen und Konfetti auf den Fernseher.", systemImage: "heart.fill")
+                Label("Klapp die Fernbedienung ein und stöbere weiter, die Show läuft.", systemImage: "chevron.down.circle.fill")
+            }
+        }
+    }
+}
+
 private struct CollageSettings: View {
     @Environment(AppModel.self) private var model
     var body: some View {
@@ -117,6 +168,11 @@ private struct CollageSettings: View {
                 year("Ab Jahr", $show.settings.fromYear)
                 year("Bis Jahr", $show.settings.toYear)
             } header: { Text("Auswahl") }
+            Section("Besondere Folien") {
+                Toggle("Vorspann und Zwischentitel", isOn: $show.settings.titles)
+                Choose("Extras", $show.settings.specialFrequency)
+                if show.settings.specialFrequency != .off { Several(set: $show.settings.specials) }
+            }
             if !show.sessions.blocked.isEmpty {
                 Section { Button("\(show.sessions.blocked.count) ausgeblendete Bilder wieder zeigen") { show.sessions.unblockAll() } }
             }
@@ -193,6 +249,7 @@ private struct VideoSettings: View {
                     }
                     Toggle("Mit Ton", isOn: $show.settings.clipSound)
                 }
+                Toggle("Live-Fotos bewegen", isOn: $show.settings.livePhotos)
             } footer: { Text("iOS sucht auf deinem Gerät die schönsten Stellen deiner Videos. Gezeigt werden nur diese kurzen Ausschnitte. Die Musik wird dabei leiser.") }
         }
     }

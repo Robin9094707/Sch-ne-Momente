@@ -18,9 +18,12 @@ cat "$F/mediathek"; echo; cat "$F/fertig"; echo; cp "$F"/tv-*.png build/shots/; 
 run -warten; for i in $(seq 120); do [ -e "$F/index" ] && break; sleep 1; done
 shot 1-heute; cat "$F/index" || { echo "error: Index wurde nicht fertig"; BAD=1; }; echo; stop
 for t in people discover settings; do run -tab $t; sleep 7; shot 1-$t; stop; done
-for s in mosaic:4 film:4 gallery:3 hero:1 clip:1; do run -autostart ${s%:*} ${s#*:}; sleep 9; shot 2-${s%:*}; stop; done
+run -tab search -suche 'Himmel Juni 2019'; sleep 9; shot 1-suche; stop
+run -fernseher -autostart carousel 4; sleep 12; shot 5-fernbedienung; stop
+for s in postcard:1 carousel:4 clip:1; do run -autostart ${s%:*} ${s#*:}; sleep 9; shot 2-${s%:*}; stop; done
 run -autostart place 1; for i in 4 7 10 13; do sleep 3; shot 3-flug-$i; done; stop
 # Übergänge im Lauf: mehrere Folien hintereinander, es muss immer ein Bild zu sehen sein.
-run -autostart mosaic 3; sleep 5; for i in $(seq 1 16); do sleep 0.9; shot 4-lauf-$i; done; stop; say fotografiert
+run -autostart mosaic 3; sleep 2; for i in $(seq 1 24); do sleep 0.5; shot 4-lauf-$i; done; stop; 
+run -film; for i in $(seq 150); do [ -e "$F/filmtext" ] && break; sleep 1; done; cat "$F/filmtext"; echo; cp "$F/film.mp4" build/shots/; stop; say fotografiert
 "${XC[@]}" -parallel-testing-enabled NO test-without-building | grep -E "error:|Test Case.*(passed|failed)|TEST|Unbekannte"; T=$?
 cp ~/Library/Logs/DiagnosticReports/SchoeneMomente*.ips build/shots/ 2>/dev/null; say fertig; exit $((T + ${BAD:-0}))
