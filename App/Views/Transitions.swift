@@ -20,7 +20,7 @@ private struct Reveal: ViewModifier, Animatable {
         case .fade: content.opacity(p)
         case .zoom: content.scaleEffect(1 + q * 0.35).opacity(p)
         case .blur: content.blur(radius: q * 26).scaleEffect(1 + q * 0.06).opacity(p)
-        case .light: content.overlay { Color(red: 1, green: 0.95, blue: 0.85).opacity(sin(.pi * min(max(p, 0), 1)) * 0.75) }.opacity(min(1, p * 2))
+        case .light: content.overlay { Color(red: 1, green: 0.95, blue: 0.85).opacity(sin(CGFloat.pi * min(max(p, 0), 1)) * 0.75) }.opacity(min(1, p * 2))
         case .slide: content.visualEffect { v, g in v.offset(x: g.size.width * q) }.shadow(color: .black.opacity(0.5 * q), radius: 40)
         case .drop: content.rotationEffect(.degrees(q * 5)).visualEffect { v, g in v.offset(y: -g.size.height * 1.15 * q) }.shadow(color: .black.opacity(0.5 * q), radius: 40)
         case .flip: content.rotation3DEffect(.degrees(q * 88), axis: (0, 1, 0), anchor: .leading, perspective: 0.45).opacity(min(1, p * 4))
