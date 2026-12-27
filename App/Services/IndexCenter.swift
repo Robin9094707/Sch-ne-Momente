@@ -64,7 +64,11 @@ import SwiftUI
         state = isPausedByUser ? .paused : .running
         pace = Pace(); remaining = nil
         do {
-            try await indexer.run(needsFaces: needsFaces, known: Set(insights.keys), knownVideos: Set(clips.keys), clipLimit: settings().clipLength,
+            // Als fertig gilt nur, was schon mit einzelnen Gesichtern und mit Bedeutung erfasst ist.
+            let vectors = MeaningModel.isAvailable ? await Task.detached { VectorStore.shared.ids }.value : nil
+            let known = Set(insights.values.filter { $0.boxes != nil && vectors?.contains($0.id) != false }.map(\.id))
+            let videos = Set(clips.filter { v in vectors == nil || v.value.isEmpty || vectors!.contains(VideoClip.faceID(video: v.key, index: 0)) }.keys)
+            try await indexer.run(needsFaces: needsFaces, known: known, knownVideos: videos, clipLimit: settings().clipLength, isBusy: { [weak self] in await self?.isShowing() ?? false },
                                   mayWork: { [weak self] in await self?.mayWork() ?? false }, report: { [weak self] in await self?.receive($0) })
             state = .done; remaining = nil
             BackgroundWork.shared.finish(.index, success: true)

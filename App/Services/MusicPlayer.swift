@@ -2,6 +2,7 @@ import AVFoundation
 
 enum Track: String, Codable, CaseIterable, Identifiable {
     case morgenlicht, goldenestunde, sommertag, fernweh, abendruhe, erinnerung
+    case wiegenlied, walzer, roadtrip, lagerfeuer, sternennacht, sonntagmorgen, kindheit, wintermorgen, heimweg, grossertag, meeresrauschen, feuerwerk
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -11,18 +12,54 @@ enum Track: String, Codable, CaseIterable, Identifiable {
         case .fernweh: "Fernweh"
         case .abendruhe: "Abendruhe"
         case .erinnerung: "Erinnerung"
+        case .wiegenlied: "Wiegenlied"
+        case .walzer: "Walzer im Wohnzimmer"
+        case .roadtrip: "Roadtrip"
+        case .lagerfeuer: "Lagerfeuer"
+        case .sternennacht: "Sternennacht"
+        case .sonntagmorgen: "Sonntagmorgen"
+        case .kindheit: "Kindheit"
+        case .wintermorgen: "Wintermorgen"
+        case .heimweg: "Heimweg"
+        case .grossertag: "Großer Tag"
+        case .meeresrauschen: "Meeresrauschen"
+        case .feuerwerk: "Feuerwerk"
         }
+    }
+    /// Länge eines Taktes in Sekunden, wie in tools/compose.py.
+    var bar: Double {
+        let (bpm, beats): (Double, Double) = switch self {
+        case .morgenlicht: (66, 4)
+        case .goldenestunde: (74, 4)
+        case .sommertag: (92, 4)
+        case .fernweh: (80, 4)
+        case .abendruhe: (58, 4)
+        case .erinnerung: (62, 4)
+        case .wiegenlied: (72, 3)
+        case .walzer: (98, 3)
+        case .roadtrip: (104, 4)
+        case .lagerfeuer: (82, 4)
+        case .sternennacht: (60, 4)
+        case .sonntagmorgen: (96, 4)
+        case .kindheit: (88, 4)
+        case .wintermorgen: (66, 4)
+        case .heimweg: (76, 4)
+        case .grossertag: (80, 4)
+        case .meeresrauschen: (56, 4)
+        case .feuerwerk: (112, 4)
+        }
+        return 60 / bpm * beats
     }
     var url: URL? { Bundle.main.url(forResource: rawValue, withExtension: "m4a") }
 
     static func matching(_ mood: Mood) -> [Track] {
         switch mood {
-        case .calm: [.abendruhe, .morgenlicht]
-        case .joyful: [.sommertag, .morgenlicht]
-        case .romantic: [.goldenestunde, .abendruhe]
-        case .adventure: [.fernweh, .sommertag]
-        case .festive: [.goldenestunde, .sommertag]
-        case .nostalgic: [.erinnerung, .fernweh]
+        case .calm: [.abendruhe, .morgenlicht, .sternennacht, .meeresrauschen, .wintermorgen, .wiegenlied]
+        case .joyful: [.sommertag, .sonntagmorgen, .kindheit, .roadtrip]
+        case .romantic: [.goldenestunde, .walzer, .lagerfeuer, .heimweg]
+        case .adventure: [.fernweh, .roadtrip, .lagerfeuer, .sommertag]
+        case .festive: [.grossertag, .feuerwerk, .walzer]
+        case .nostalgic: [.erinnerung, .kindheit, .wiegenlied, .fernweh]
         }
     }
 }
@@ -96,6 +133,12 @@ enum Track: String, Codable, CaseIterable, Identifiable {
 
     /// Nimmt die Musik zurück, solange ein Video mit Ton läuft.
     func duck(_ on: Bool) { player?.setVolume(Float(settings.volume) * (on ? 0.2 : 1), fadeDuration: 1) }
+
+    /// Sekunden bis zum nächsten Taktanfang, `nil` bei fremder oder stiller Musik.
+    var untilBar: Double? {
+        guard let p = player, p.isPlaying, let t = Track.allCases.first(where: { $0.title == title }) else { return nil }
+        return t.bar - p.currentTime.truncatingRemainder(dividingBy: t.bar)
+    }
 
     /// Blendet zum Ende des Abends langsam aus.
     func fadeAway(_ seconds: Double) { player?.setVolume(0, fadeDuration: seconds) }

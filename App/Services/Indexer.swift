@@ -38,10 +38,10 @@ actor Indexer {
         analyzer = nil
         try? await FaceGroupAnalyzer.purge(workingDirectory: Self.database)
         try? FileManager.default.removeItem(at: Self.folder)
-        Self.photoLog.erase(); Self.videoLog.erase()
+        Self.photoLog.erase(); Self.videoLog.erase(); VectorStore.shared.erase()
     }
 
-    func run(needsFaces: Bool, known: Set<String>, knownVideos: Set<String>, clipLimit: Double, mayWork: @escaping @Sendable () async -> Bool, report: @escaping @Sendable (Update) async -> Void) async throws {
+    func run(needsFaces: Bool, known: Set<String>, knownVideos: Set<String>, clipLimit: Double, isBusy: @escaping @Sendable () async -> Bool, mayWork: @escaping @Sendable () async -> Bool, report: @escaping @Sendable (Update) async -> Void) async throws {
         let library = await PhotoLibrary.everything()
         let photos = library.filter { $0.mediaType == .image }
         // Sehr lange Videos sind fast nie schöne Momente und würden viel laden.
@@ -95,14 +95,21 @@ actor Indexer {
             }
         }
 
-        for start in stride(from: 0, to: queue.count, by: 24) {
+        // Läuft gerade eine Show, geht es in kleinen Häppchen voran, damit alles flüssig bleibt.
+        let hasMeaning = MeaningModel.isAvailable, vectors = hasMeaning ? VectorStore.shared.ids : []
+        var start = 0
+        while start < queue.count {
             try await pauseIfNeeded()
-            let batch = queue[start..<min(start + 24, queue.count)]
+            let gentle = await isBusy(), step = gentle ? 6 : 24
+            if gentle { try await Task.sleep(for: .milliseconds(600)) }
+            let batch = queue[start..<min(start + step, queue.count)]
+            defer { start += step }
             let results = await withTaskGroup(of: (String, Insight?, MediaIntelligenceImageAsset?).self) { group in
                 for asset in batch {
                     let id = asset.localIdentifier, needsInsight = !known.contains(id), needsFace = needsFaces && !hasFaces.contains(id)
                     group.addTask {
                         guard let r = await ImageLoader.shared.load(asset, maxPixel: 900, timeout: 15), r.isFull else { return (id, nil, nil) }
+                        if hasMeaning, !vectors.contains(id), let cg = r.image.cgImage { VectorStore.shared.append([(id, await MeaningModel.shared.vector(cg, orientation: CGImagePropertyOrientation(r.image.imageOrientation)) ?? [Float](repeating: 0, count: 512))]) }
                         let face = needsFace ? Self.input(r.image, id: id, in: temp) : nil
                         let insight = needsInsight ? await PhotoAnalyzer.analyze(r.image, id: id, on: .index, timeout: 600) : nil
                         return (id, insight, face)
@@ -119,7 +126,7 @@ actor Indexer {
             waiting += results.filter { $0.1 == nil && $0.2 == nil }.count
             done += batch.count
             sinceGrouping += inputs.count
-            await report(Update(done: done, total: total, insights: insights, clusters: try await group(force: start + 24 >= queue.count), waiting: waiting))
+            await report(Update(done: done, total: total, insights: insights, clusters: try await group(force: start + step >= queue.count), waiting: waiting))
         }
 
         for video in openVideos {
@@ -135,6 +142,7 @@ actor Indexer {
             for i in clips.indices {
                 guard let frame = try? await generator.image(at: CMTime(seconds: clips[i].start + clips[i].length / 2, preferredTimescale: 600)).image else { continue }
                 let image = UIImage(cgImage: frame)
+                if hasMeaning, let v = await MeaningModel.shared.vector(frame, orientation: .up) { VectorStore.shared.append([(VideoClip.faceID(video: id, index: i), v)]) }
                 clips[i].faces = await PhotoAnalyzer.analyze(image, id: id, on: .index, timeout: 600)?.faces ?? 0
                 if needsFaces, let input = Self.input(image, id: VideoClip.faceID(video: id, index: i), in: temp) { inputs.append(input) }
             }

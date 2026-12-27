@@ -7,7 +7,7 @@ import SwiftUI
 protocol Titled: CaseIterable, Identifiable, Hashable { var title: String { get } }
 
 enum CollageStyle: String, Codable, Titled {
-    case mosaic, hero, prints, editorial, film, gallery, postcard, carousel, cinema, slices
+    case mosaic, hero, prints, editorial, film, gallery, postcard, carousel, cinema, slices, ring, fan
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -21,6 +21,8 @@ enum CollageStyle: String, Codable, Titled {
         case .carousel: "Karussell"
         case .cinema: "Kino"
         case .slices: "Schräge Bahnen"
+        case .ring: "Bilderkreis"
+        case .fan: "Fächer"
         }
     }
     var symbol: String {
@@ -35,6 +37,8 @@ enum CollageStyle: String, Codable, Titled {
         case .carousel: "square.stack.3d.down.right"
         case .cinema: "popcorn.fill"
         case .slices: "line.3.horizontal.decrease"
+        case .ring: "circle.hexagongrid.fill"
+        case .fan: "rectangle.on.rectangle.angled"
         }
     }
 }
@@ -214,7 +218,7 @@ struct ShowSettings: Codable, Equatable {
 
     var peopleSource = PeopleSource.auto
     var backgroundWork = true
-    var version = 4
+    var version = 5
     var titles = true
     var specials: Set<Special> = Set(Special.allCases)
     var specialFrequency = Frequency.rare
@@ -225,6 +229,9 @@ struct ShowSettings: Codable, Equatable {
     var world = ColorWorld.gold
     var reminders = false
     var indexDuringShow = true
+    var onBeat = true
+    var keepPlaying = true
+    var liveAmount = Frequency.normal
 
     /// Neue Felder bekommen ihren Standardwert, alte Einstellungen bleiben bei Updates erhalten.
     static func decode(_ data: Data) -> ShowSettings {
@@ -244,8 +251,13 @@ struct ShowSettings: Codable, Equatable {
             if out.transitions.count >= 10 { out.transitions = fresh.transitions }
         }
         // Wer vor 3.1 alles eingeschaltet hatte, bekommt auch das Neue.
+        if (saved["version"] as? Int ?? 0) < 5 {
+            if out.styles.isSuperset(of: Set(CollageStyle.allCases).subtracting([.ring, .fan])) { out.styles = fresh.styles }
+            if out.transitions.count >= 13 { out.transitions = fresh.transitions }
+            if out.effects.count >= 6 { out.effects = fresh.effects }
+        }
         if (saved["version"] as? Int ?? 0) < 4 {
-            if out.styles.isSuperset(of: Set(CollageStyle.allCases).subtracting([.slices])) { out.styles = fresh.styles }
+            if out.styles.isSuperset(of: Set(CollageStyle.allCases).subtracting([.slices, .ring, .fan])) { out.styles = fresh.styles }
             if out.specials.isSuperset(of: [.compare, .quiz]) { out.specials = fresh.specials }
         }
         out.version = fresh.version
@@ -274,6 +286,7 @@ enum ShowSource: Codable, Hashable {
     case album(String), year(Int), topic(Topic), place(String)
     case picked([String])
     case search(String), trip(Date, Date)
+    case wish(String)
 
     /// Eindeutiger Schlüssel, unter dem der Fortschritt gespeichert wird.
     var key: String {
@@ -286,6 +299,7 @@ enum ShowSource: Codable, Hashable {
         case .year(let y): "year:\(y)"
         case .topic(let t): "topic:" + t.rawValue
         case .place(let id): "place:" + id
+        case .wish(let id): "wish:" + id
         case .search(let text): "search:" + text.lowercased()
         case .trip(let a, let b): "trip:\(Int(a.timeIntervalSince1970))-\(Int(b.timeIntervalSince1970))"
         case .picked(let ids): "picked:\(ids.count):" + (ids.first ?? "")
@@ -353,8 +367,11 @@ struct SlideItem: Identifiable {
     let asset: PHAsset
     let image: UIImage
     let focus: CGRect?
+    var faces: [CGRect] = []
     var id: String { asset.localIdentifier }
     var aspect: CGFloat { image.size.width / max(image.size.height, 1) }
+    /// Das Foto füllt die Fläche nicht, weil sonst ein Gesicht angeschnitten wäre.
+    func isShrunk(in size: CGSize) -> Bool { let r = LayoutEngine.frame(aspect: aspect, cell: size, focus: focus, faces: faces).rect; return r.width < size.width - 1 || r.height < size.height - 1 }
 }
 
 struct Caption: Equatable { var title: String; var text: String }

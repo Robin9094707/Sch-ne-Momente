@@ -6,12 +6,15 @@ import UIKit
     static let shared = NowPlaying()
     private var isReady = false
 
-    func connect(_ show: ShowEngine) {
+    func connect(_ show: ShowEngine, away: AwayPlayer) {
         guard !isReady else { return }
         isReady = true
         let c = MPRemoteCommandCenter.shared()
         func on(_ command: MPRemoteCommand, _ action: @escaping @MainActor () -> Void) {
-            command.addTarget { _ in Task { @MainActor in if show.isActive { action() } }; return .success }
+            command.addTarget { _ in Task { @MainActor in if away.state != .playing, show.isActive { action() } }; return .success }
+        }
+        for command in [c.togglePlayPauseCommand, c.pauseCommand, c.playCommand] {
+            command.addTarget { _ in Task { @MainActor in if away.state == .playing, command === c.togglePlayPauseCommand || (command === c.pauseCommand) != away.isPaused { away.toggle() } }; return .success }
         }
         on(c.nextTrackCommand) { show.next() }
         on(c.previousTrackCommand) { show.previous() }

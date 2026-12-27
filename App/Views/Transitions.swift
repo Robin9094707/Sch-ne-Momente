@@ -44,6 +44,31 @@ struct Reveal: ViewModifier, Animatable {
             let open = p * 0.56
             content.mask { LinearGradient(stops: [.init(color: .clear, location: 0.5 - open - 0.3), .init(color: .black, location: 0.5 - open), .init(color: .black, location: 0.5 + open), .init(color: .clear, location: 0.5 + open + 0.3)], startPoint: .leading, endPoint: .trailing) }
                 .opacity(min(1, p * 2.5))
+        case .clock:
+            content.mask { GeometryReader { g in Pie(p: p).frame(width: hypot(g.size.width, g.size.height) * 1.1, height: hypot(g.size.width, g.size.height) * 1.1).position(x: g.size.width / 2, y: g.size.height / 2) } }
+        case .diagonal:
+            content.mask { LinearGradient(stops: [.init(color: .black, location: p * 1.35 - 0.35), .init(color: .clear, location: p * 1.35)], startPoint: .topLeading, endPoint: .bottomTrailing) }
+        case .stripes:
+            content.mask {
+                Canvas { c, size in
+                    let n = 14, w = size.width / CGFloat(n)
+                    for i in 0..<n { let t = min(1, max(0, p * 1.7 - CGFloat((i * 5) % n) / CGFloat(n) * 0.7)); c.fill(Path(CGRect(x: CGFloat(i) * w - 0.5, y: 0, width: w + 1, height: size.height)), with: .color(.black.opacity(t))) }
+                }
+            }
+        case .bubbles:
+            content.mask {
+                Canvas { c, size in
+                    let nx = size.width > size.height ? 9 : 5, ny = size.width > size.height ? 5 : 10, w = size.width / CGFloat(nx), h = size.height / CGFloat(ny), full = hypot(w, h) * 0.56
+                    for x in 0..<nx { for y in 0..<ny {
+                        let wait = Double((x * 5 + y * 7) % 13) / 13 * 0.55, t = min(1, max(0, (p - wait) / 0.45)), r = full * t
+                        c.fill(Path(ellipseIn: CGRect(x: (CGFloat(x) + 0.5) * w - r, y: (CGFloat(y) + 0.5) * h - r, width: r * 2, height: r * 2)), with: .color(.black))
+                    } }
+                }
+            }
+        case .star: content.mask { GeometryReader { g in Image(systemName: "star.fill").resizable().rotationEffect(.degrees(q * 70)).frame(width: hypot(g.size.width, g.size.height) * 3.2 * p * p, height: hypot(g.size.width, g.size.height) * 3.2 * p * p).position(x: g.size.width / 2, y: g.size.height / 2) } }
+        case .swing: content.rotationEffect(.degrees(q * -14), anchor: .top).scaleEffect(1 + q * 0.3).opacity(min(1, p * 2.2))
+        case .rise: content.scaleEffect(1 - q * 0.08).visualEffect { v, g in v.offset(y: g.size.height * q) }.shadow(color: .black.opacity(0.5 * q), radius: 40)
+        case .prism: content.hueRotation(.degrees(q * 150)).saturation(1 + q * 1.2).blur(radius: q * 14).scaleEffect(1 + q * 0.12).opacity(min(1, p * 1.8))
         case .tiles:
             content.mask {
                 Canvas { c, size in
@@ -63,6 +88,15 @@ struct Reveal: ViewModifier, Animatable {
                 }
             }
         }
+    }
+}
+
+/// Tortenstück, das sich wie ein Uhrzeiger zum vollen Kreis öffnet.
+private struct Pie: Shape {
+    var p: CGFloat
+    func path(in r: CGRect) -> Path {
+        if p >= 0.9985 { return Path(r) }
+        return Path { path in path.move(to: CGPoint(x: r.midX, y: r.midY)); path.addArc(center: CGPoint(x: r.midX, y: r.midY), radius: r.width / 2, startAngle: .degrees(-90), endAngle: .degrees(-90 + 360 * Double(max(0.0001, p))), clockwise: false); path.closeSubpath() }
     }
 }
 
@@ -91,7 +125,7 @@ struct AtmosphereView: View {
             let t = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 100_000)
             Canvas { c, size in draw(&c, size, t) }
         }
-        .blendMode(kind == .grain ? .overlay : .plusLighter)
+        .blendMode(kind == .grain ? .overlay : kind == .petals || kind == .confetti ? .normal : .plusLighter)
         .opacity(kind == .grain ? 0.16 : 1)
         .allowsHitTesting(false)
     }
@@ -116,6 +150,21 @@ struct AtmosphereView: View {
             for i in 0..<60 {
                 let y = (value(i, 1) + t * (0.03 + value(i, 2) * 0.05)).truncatingRemainder(dividingBy: 1), x = value(i, 3) + sin(t * 0.5 + Double(i)) * 0.015
                 dot(x * size.width, y * size.height, (4 + value(i, 5) * 9) * unit, .white.opacity(0.3 + value(i, 6) * 0.45))
+            }
+        case .petals, .confetti:
+            let party = kind == .confetti, n = party ? 46 : 22
+            for i in 0..<n {
+                let y = (value(i, 1) + t * (party ? 0.07 : 0.028) * (0.7 + value(i, 2))).truncatingRemainder(dividingBy: 1.15) - 0.08, x = value(i, 3) + sin(t * (0.5 + value(i, 4)) + Double(i)) * 0.03
+                let w = (party ? 11 : 20) * unit * (0.7 + value(i, 5) * 0.8), h = w * (party ? 1.7 : 0.62) * (0.35 + 0.65 * abs(sin(t * (1 + value(i, 6)) + Double(i))))
+                let color = party ? [Color(red: 1, green: 0.8, blue: 0.35), Color(red: 0.98, green: 0.45, blue: 0.5), Color(red: 0.45, green: 0.75, blue: 0.95), .white][i % 4] : [Color(red: 1, green: 0.78, blue: 0.84), Color(red: 1, green: 0.9, blue: 0.92)][i % 2]
+                var piece = c
+                piece.translateBy(x: x * size.width, y: y * size.height); piece.rotate(by: .radians(t * (0.4 + value(i, 7)) + Double(i)))
+                piece.fill(party ? Path(CGRect(x: -w / 2, y: -h / 2, width: w, height: h)) : Path(ellipseIn: CGRect(x: -w / 2, y: -h / 2, width: w, height: h)), with: .color(color.opacity(0.8)))
+            }
+        case .fireflies:
+            for i in 0..<26 {
+                let x = value(i, 1) + sin(t * (0.12 + value(i, 2) * 0.1) + Double(i)) * 0.07, y = 0.35 + value(i, 3) * 0.6 + cos(t * (0.1 + value(i, 4) * 0.1) + Double(i) * 2) * 0.06
+                dot(x * size.width, y * size.height, (7 + value(i, 5) * 9) * unit, Color(red: 1, green: 0.95, blue: 0.5).opacity(max(0, sin(t * (0.7 + value(i, 6)) + Double(i) * 3)) * 0.9))
             }
         case .lights:
             for i in 0..<14 {

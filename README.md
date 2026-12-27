@@ -6,6 +6,10 @@ iOS-27-App, die aus den Fotos ausgewählter Menschen stundenlang Collagen erzeug
 
 - **Fünf Bereiche:** Heute, Personen, Entdecken (Orte auf der Karte, Reisen, Themen, Jahre, Alben), Einstellungen und Suchen.
 - **Suche in Alltagssprache:** „Strand mit Anna im Sommer 2021“ findet Menschen, Orte, Zeiten und Motive zusammen, jede Suche lässt sich als Show abspielen.
+- **Momente aus Worten:** „Ich und mein Roller im Sommer“ genügt. Ein Bild-Text-Modell auf dem Gerät findet die Bilder, die Sammlung wächst von selbst mit und lernt aus Beispielen.
+- **Gesichter bleiben ganz:** Zuschnitte schneiden kein erkanntes Gesicht an. Passt es nicht, wird das Bild kleiner gezeigt.
+- **Weiterlaufen ohne App:** Nebenher entsteht ein Film mit Musik, der per AirPlay übernimmt.
+- **Wer ist das?** Zuletzt gezeigte Bilder öffnen, Gesicht antippen, ausblenden oder zurückholen.
 - **Personen ausblenden:** Wer unter „Nie zeigen“ steht, taucht nirgends auf, auch nicht neben ausgewählten Menschen. Dazu „Sonst niemand im Bild“ und Suchen wie „Anna ohne Ben“.
 - **Stimmungen:** Kinoabend, Kaminabend, Partymodus, Kunstgalerie, Quizabend und Zeitreise.
 - **Fernbedienung bei AirPlay:** Vorschau der nächsten Folien, mit zwei Fingern auf dem Fernseher vergrößern, Einzelbilder, Reaktionen, Quiz. Einklappbar, während die Show weiterläuft.
@@ -14,7 +18,7 @@ iOS-27-App, die aus den Fotos ausgewählter Menschen stundenlang Collagen erzeug
 - **Dazu:** Zahlen zur Mediathek, fünf Farbwelten, Erinnerung an diesen Tag, Kurzbefehle, Steuerung über Sperrbildschirm und Kopfhörer.
 - **Steht nie still, wird nie dunkel:** Die nächste Folie wird fertig unter der laufenden aufgebaut, bevor sie erscheint. Vier Folien liegen auf Vorrat. Kommt aus iCloud nichts nach, entsteht sofort eine neue Collage aus bereits geladenen Bildern. Jede Vorbereitung hat eine Höchstzeit.
 - **Weiterschauen:** Gesehene Fotos und die letzte Stelle bleiben gespeichert, wahlweise beginnt die Show von vorne.
-- **Zehn Stile, dreizehn Übergänge,** Fotoeffekte, Tiefeneffekt, Licht, Staub und Filmkorn. Die Stimmung der Bilder führt Regie.
+- **Zwölf Stile, dreizehn Übergänge,** Fotoeffekte, Tiefeneffekt, Licht, Staub und Filmkorn. Die Stimmung der Bilder führt Regie.
 - **Filmmomente:** Apples `VideoAnalyzer` findet Höhepunkte in Videos, gezeigt werden nur kurze Ausschnitte.
 - **Orte:** 3D-Kartenflug zu neuen Orten und kleine Karte im Bild.
 - **KI-Texte auf dem Gerät:** Apple Intelligence oder Google Gemma 4 (LiteRT-LM, einmaliger Download von 2,5 GB), mit Namen oder „ihr“ und „euch“. Nennt ein Text etwas, das auf den Bildern nicht erkannt wurde, wird er verworfen.
@@ -39,3 +43,7 @@ Fotos und Gesichtsdaten verlassen das Gerät nicht. Netzwerkzugriffe: iCloud-Fot
 ## Fremdbestandteile
 
 `Packages/LiteRTLM` enthält den Swift-Wrapper aus [google-ai-edge/LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) (Apache-2.0). Musik und Icon entstehen mit `tools/compose.py` und `tools/icon.py`.
+
+## Modelle
+
+Die Beschreibungssuche nutzt [CLIP ViT-B/32](https://huggingface.co/openai/clip-vit-base-patch32) (MIT) und [clip-ViT-B-32-multilingual-v1](https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1) (Apache 2.0). `tools/clip.py` wandelt beide beim Bauen in Core ML um.

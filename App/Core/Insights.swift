@@ -10,6 +10,8 @@ struct Insight: Codable, Equatable, Sendable {
     var focus: CGRect?
     var faces = 0
     var tags: [String] = []
+    /// Jedes einzelne Gesicht. `nil` heißt: noch mit einer älteren Fassung untersucht.
+    var boxes: [CGRect]?
 }
 
 /// Ein schöner Ausschnitt aus einem Video.

@@ -34,6 +34,10 @@ struct RootView: View {
             case .authorized, .limited: MainView()
             default: WelcomeView()
             }
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-betrachter") { GeometryReader { g in TVViewer(viewer: model.viewer).frame(width: 1920, height: 1080).scaleEffect(g.size.width / 1920).position(x: g.size.width / 2, y: g.size.height / 2) }.background(.black).zIndex(3) }
+            if ProcessInfo.processInfo.arguments.contains("-gesichter"), !model.show.lately.isEmpty { FaceView(assets: model.show.lately).zIndex(3) }
+            #endif
             if (model.show.isActive && !(model.isRemoteHidden && model.tv != nil)) || model.show.problem != nil {
                 PlayerView().transition(.opacity.combined(with: .scale(scale: 1.04))).zIndex(1)
             }
@@ -76,7 +80,29 @@ enum DebugLaunch {
                 let a = AVURLAsset(url: url)
                 text = "Film \((try? await a.load(.duration).seconds) ?? 0) s, \((try? await a.loadTracks(withMediaType: .video).count) ?? 0) Bild, \((try? await a.loadTracks(withMediaType: .audio).count) ?? 0) Ton"
             }
+            // Und der Film, der ohne App weiterläuft.
+            model.away.prepare(await PhotoLibrary.everything(), title: "Weiter", insights: model.index.insights, minutes: 1, volume: 0.6, gentle: false)
+            for _ in 0..<400 where model.away.isPreparing { try? await Task.sleep(for: .seconds(0.5)) }
+            model.away.play(); try? await Task.sleep(for: .seconds(4))
+            text += ", Weiterlaufen \(model.away.state) bei \(model.away.player.currentTime().seconds) von \((try? await model.away.player.currentItem?.asset.load(.duration).seconds) ?? 0) s"
+            if let a = model.away.player.currentItem?.asset as? AVURLAsset { try? FileManager.default.copyItem(at: a.url, to: .documentsDirectory.appending(path: "weiter.mp4")) }
             try? text.write(to: .documentsDirectory.appending(path: "filmtext"), atomically: true, encoding: .utf8)
+            return
+        }
+        if args.contains("-betrachter") {
+            let all = await PhotoLibrary.everything()
+            if let v = all.first(where: { $0.mediaType == .video }) { model.viewer.open(v); try? await Task.sleep(for: .seconds(8)) }
+            if let p = all.first(where: { $0.mediaType == .image }) { model.viewer.open(p) }
+            return
+        }
+        if args.contains("-bedeutung") {
+            for _ in 0..<240 where model.index.state != .done { try? await Task.sleep(for: .seconds(0.5)) }
+            var lines = ["Vektoren \(VectorStore.shared.ids.count), Modell \(MeaningModel.isAvailable)"]
+            for q in ["Hügel im Mondlicht", "ein Motorroller", "bunte Landschaft"] {
+                guard let v = await MeaningModel.shared.query(q) else { lines.append("\(q): Modell fehlt"); continue }
+                let s = VectorStore.shared.scores(v); lines.append("\(q): bester \(s.values.max() ?? -1), \(await model.find(q).assets.count) Treffer")
+            }
+            try? lines.joined(separator: "\n").write(to: .documentsDirectory.appending(path: "bedeutung"), atomically: true, encoding: .utf8)
             return
         }
         if args.contains("-personen") { await people(model); return }

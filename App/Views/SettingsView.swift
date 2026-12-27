@@ -141,6 +141,7 @@ private struct TVSettings: View {
                     Slider(value: $show.settings.tvMargin, in: 0...0.06, step: 0.005) { Text("Rand") }
                 }
             } footer: { Text("Schneidet dein Fernseher etwas vom Bild ab, erhöhe den Rand.") }
+            Section { Toggle("Weiterlaufen, wenn ich die App verlasse", isOn: $show.settings.keepPlaying) } footer: { Text("Während der Show entsteht nebenher ein Film mit Musik. Verlässt du die App, übernimmt er auf dem Fernseher. Kommst du zurück, geht die Show weiter. In jeder Sammlung kannst du das mit dem AirPlay-Knopf auch selbst starten.") }
             Section { Choose("Abendlicht", $show.settings.evening) } footer: { Text("Wärmere Farben und weniger Helligkeit, angenehm im dunklen Zimmer.") }
             Section("Mit dem iPhone in der Hand") {
                 Label("Zieh die Vorschau mit zwei Fingern auf, dann wächst das Bild auch auf dem Fernseher.", systemImage: "arrow.up.left.and.arrow.down.right")
@@ -253,6 +254,7 @@ private struct VideoSettings: View {
                     Toggle("Mit Ton", isOn: $show.settings.clipSound)
                 }
                 Toggle("Live-Fotos bewegen", isOn: $show.settings.livePhotos)
+                if show.settings.livePhotos { Choose("Einzeln und groß", $show.settings.liveAmount) }
             } footer: { Text("iOS sucht auf deinem Gerät die schönsten Stellen deiner Videos. Gezeigt werden nur diese kurzen Ausschnitte. Die Musik wird dabei leiser.") }
         }
     }
@@ -329,7 +331,8 @@ private struct MusicSettings: View {
                 if show.settings.music != .off, show.settings.music != .external {
                     Slider(value: $show.settings.volume, in: 0.05...1) { Text("Lautstärke") } minimumValueLabel: { Image(systemName: "speaker.fill") } maximumValueLabel: { Image(systemName: "speaker.wave.3.fill") }
                 }
-            } footer: { Text("Die sechs mitgelieferten Stücke wurden eigens für diese App erzeugt und sind frei von fremden Rechten.") }
+                Toggle("Bilder wechseln im Takt", isOn: $show.settings.onBeat)
+            } footer: { Text("Die 18 mitgelieferten Stücke wurden eigens für diese App erzeugt und sind frei von fremden Rechten.") }
             if show.settings.music == .own {
                 Section("Eigene Dateien") {
                     ForEach(show.music.ownFiles, id: \.self) { Text($0.deletingPathExtension().lastPathComponent) }.onDelete { $0.map { show.music.ownFiles[$0] }.forEach(show.music.removeOwn) }

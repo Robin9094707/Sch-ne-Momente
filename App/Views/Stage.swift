@@ -116,6 +116,8 @@ struct SlideView: View {
                 case .carousel: carousel
                 case .cinema: cinema
                 case .slices: slices
+                case .ring: ring
+                case .fan: fan
                 }
             case .place(let card): PlaceFlight(card: card, size: size, poster: slide.miniMap, isShown: !isPreview && !isStill, isLive: isLive)
             case .clip(let clip):
@@ -174,7 +176,7 @@ struct SlideView: View {
     @ViewBuilder private var hero: some View {
         if let item = slide.items.first {
             let ratio = item.aspect / (size.width / size.height), keep = min(ratio, 1 / ratio)
-            if item.aspect > 2.1, ratio > 1.15 {
+            if item.aspect > 2.1, ratio > 1.15, item.faces.isEmpty {
                 // Panorama: einmal langsam daran entlangfahren.
                 let width = size.height * item.aspect, travel = max(0, width - size.width)
                 Image(uiImage: item.image).resizable().interpolation(.high).frame(width: width, height: size.height)
@@ -184,8 +186,8 @@ struct SlideView: View {
                 ZStack {
                     PhotoCell(item: item, size: size, radius: 0, zoom: drift(0.1))
                     // Tiefeneffekt: Das Motiv kommt etwas schneller näher als der Hintergrund.
-                    if let cutout = slide.cutout {
-                        PhotoCell(item: SlideItem(asset: item.asset, image: cutout, focus: item.focus), size: size, radius: 0, zoom: drift(0.15))
+                    if let cutout = slide.cutout, !item.isShrunk(in: size) {
+                        PhotoCell(item: SlideItem(asset: item.asset, image: cutout, focus: item.focus, faces: item.faces), size: size, radius: 0, zoom: drift(0.15))
                     }
                 }
             } else {
@@ -467,7 +469,7 @@ struct SlideView: View {
             ForEach(Array(slide.items.enumerated()), id: \.element.id) { i, item in
                 let isFirst = i == 0, isLast = i == slide.items.count - 1, lo = isFirst ? 0 : step * CGFloat(i) - lean / 2, hi = isLast ? span : step * CGFloat(i + 1) + lean / 2
                 let shape = Slant(a: isFirst ? 0 : lean, b: hi - lo + (isLast ? 0 : 1), c: isLast ? hi - lo : hi - lo - lean + 1, d: 0, isWide: isWide)
-                PhotoCell(item: item, size: isWide ? CGSize(width: hi - lo, height: cross) : CGSize(width: cross, height: hi - lo), radius: 0, zoom: i % 2 == 0 ? drift(0.1) : 1.1 / drift(0.1))
+                PhotoCell(item: item, size: isWide ? CGSize(width: hi - lo, height: cross) : CGSize(width: cross, height: hi - lo), radius: 0, zoom: i % 2 == 0 ? drift(0.1) : 1.1 / drift(0.1), inset: isWide ? CGSize(width: lean * 0.8, height: 0) : CGSize(width: 0, height: lean * 0.8))
                     .clipShape(shape)
                     .offset(x: isWide ? lo : 0, y: isWide ? 0 : lo)
             }
@@ -480,6 +482,42 @@ struct SlideView: View {
             .stroke(.white.opacity(0.92), lineWidth: 7 * unit)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    /// Runde Bilder, die langsam um das schönste in der Mitte wandern.
+    private var ring: some View {
+        let others = Array(slide.items.dropFirst()), short = min(size.width, size.height * (slide.showsInfo ? 0.86 : 1)), big = short * (isWide ? 0.5 : 0.52), small = short * (others.count > 5 ? 0.24 : 0.29)
+        let rx = isWide ? size.width * 0.34 : size.width * 0.33, ry = isWide ? short * 0.33 : size.height * 0.27
+        func round(_ item: SlideItem, _ d: CGFloat, _ zoom: CGFloat) -> some View {
+            PhotoCell(item: item, size: CGSize(width: d, height: d), radius: d / 2, zoom: zoom, inset: CGSize(width: d * 0.1, height: d * 0.1))
+                .overlay { Circle().strokeBorder(.white.opacity(0.92), lineWidth: 6 * unit) }.shadow(color: .black.opacity(0.5), radius: 26 * unit, y: 12 * unit)
+        }
+        return ZStack {
+            ForEach(Array(others.enumerated()), id: \.element.id) { i, item in
+                let angle = Double(i) / Double(max(1, others.count)) * 2 * .pi - .pi / 2 + (isStill ? 0.2 : drifting ? 0.5 : -0.1)
+                round(item, small, 1).scaleEffect(shown ? 1 : 0.8).animation(.spring(duration: 1.1, bounce: 0.3).delay(Double(i) * 0.09), value: arrived)
+                    .modifier(Orbit(angle: angle, rx: rx, ry: ry))
+            }
+            if let first = slide.items.first { round(first, big, drift(0.08)).scaleEffect(drifting ? 1.04 : 0.98) }
+        }
+        .frame(width: size.width, height: size.height).offset(y: slide.showsInfo ? -size.height * 0.06 : 0)
+    }
+
+    /// Fotokarten wie in einer Hand, die sich langsam auffächert.
+    private var fan: some View {
+        let n = slide.items.count, middle = Double(n - 1) / 2, box = CGSize(width: size.width * (isWide ? 0.34 : 0.62), height: size.height * (isWide ? 0.56 : 0.4))
+        return ZStack {
+            ForEach(Array(slide.items.enumerated()), id: \.element.id) { i, item in
+                let place = Double(i) - middle, open = shown ? (drifting ? 1.12 : 0.92) : 0.35, photo = fit(item, in: box)
+                PhotoCell(item: item, size: photo, radius: 10 * unit, zoom: 1)
+                    .padding(12 * unit).background(Color(red: 0.99, green: 0.98, blue: 0.95), in: .rect(cornerRadius: 16 * unit, style: .continuous))
+                    .shadow(color: .black.opacity(0.45), radius: 24 * unit, y: 12 * unit)
+                    .rotationEffect(.degrees(place * (isWide ? 8 : 6) * open), anchor: UnitPoint(x: 0.5, y: 1.5))
+                    .offset(x: place * size.width * (isWide ? 0.13 : 0.1) * open, y: abs(place) * 8 * unit)
+                    .animation(.spring(duration: 1.4, bounce: 0.2).delay(Double(i) * 0.05), value: arrived)
+            }
+        }
+        .frame(width: size.width, height: size.height).offset(y: slide.showsInfo ? -size.height * 0.08 : 0)
     }
 
     /// Ein Mensch durch die Jahre, von links nach rechts.
@@ -522,8 +560,15 @@ struct SlideView: View {
         }
     }
 
+    /// Würde ein bildfüllender Film ein Gesicht anschneiden, läuft er lieber ganz.
+    private func cutsFace(_ clip: ClipPlayback) -> Bool {
+        let w = min(1, size.width / size.height / max(clip.aspect, 0.01)), h = min(1, clip.aspect / (size.width / size.height))
+        let seen = CGRect(x: (1 - w) / 2, y: (1 - h) / 2, width: w, height: h).insetBy(dx: -0.002, dy: -0.002)
+        return slide.items.first?.faces.contains { !seen.contains($0) } ?? false
+    }
+
     @ViewBuilder private func clipStage(_ clip: ClipPlayback) -> some View {
-        let ratio = clip.aspect / (size.width / size.height), fills = min(ratio, 1 / ratio) > 0.62
+        let ratio = clip.aspect / (size.width / size.height), fills = min(ratio, 1 / ratio) > 0.62 && !cutsFace(clip)
         let h = min(size.height * 0.92, size.width * 0.94 / max(clip.aspect, 0.1))
         let box = fills ? size : CGSize(width: h * clip.aspect, height: h)
         ZStack {
@@ -592,6 +637,14 @@ struct SlideView: View {
 }
 
 /// Ein Foto, das seine Zelle füllt und langsam auf das Gesicht zufährt.
+/// Bewegt sich wirklich auf der Bahn und nicht geradlinig zwischen zwei Punkten.
+private struct Orbit: ViewModifier, Animatable {
+    var angle: Double
+    let rx: CGFloat, ry: CGFloat
+    var animatableData: Double { get { angle } set { angle = newValue } }
+    func body(content: Content) -> some View { content.offset(x: cos(angle) * rx, y: sin(angle) * ry) }
+}
+
 private struct Slant: Shape {
     /// Ecken entlang der Laufrichtung: oben Anfang und Ende, unten Ende und Anfang.
     let a: CGFloat, b: CGFloat, c: CGFloat, d: CGFloat
@@ -608,16 +661,23 @@ struct PhotoCell: View {
     let size: CGSize
     let radius: CGFloat
     let zoom: CGFloat
+    /// Was schräge Kanten von der Zelle verdecken.
+    var inset = CGSize.zero
 
     var body: some View {
-        let frame = LayoutEngine.fill(aspect: item.aspect, cell: size, focus: item.focus)
+        let (frame, limit) = LayoutEngine.frame(aspect: item.aspect, cell: size, focus: item.focus, faces: item.faces, inset: inset)
         let anchor = item.focus.map { UnitPoint(x: $0.midX, y: $0.midY) } ?? .center
+        let isSmaller = frame.width < size.width - 1 || frame.height < size.height - 1
         Color.clear
             .frame(width: max(0, size.width), height: max(0, size.height))
+            .background {
+                // Passt das Foto nur kleiner hinein, füllt es weichgezeichnet seinen eigenen Rand.
+                if isSmaller { Image(uiImage: item.image).resizable().scaledToFill().frame(width: max(0, size.width), height: max(0, size.height)).blur(radius: min(size.width, size.height) * 0.06, opaque: true).overlay(.black.opacity(0.25)).clipped() }
+            }
             .overlay(alignment: .topLeading) {
                 Image(uiImage: item.image).resizable().interpolation(.high)
                     .frame(width: max(0, frame.width), height: max(0, frame.height))
-                    .scaleEffect(zoom, anchor: anchor)
+                    .scaleEffect(min(zoom, limit), anchor: anchor)
                     .offset(x: frame.minX, y: frame.minY)
             }
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
@@ -734,15 +794,53 @@ struct TVRootView: View {
 
     var body: some View {
         ZStack {
-            if model.show.isActive {
+            if model.viewer.isOpen {
+                TVViewer(viewer: model.viewer).transition(.opacity)
+            } else if model.show.isActive {
                 AmbientBackground()
                 StageView(show: model.show, role: .tv).transition(.opacity)
             } else { TVIdleView().transition(.opacity) }
         }
         .ignoresSafeArea()
         .animation(.smooth(duration: 1), value: model.show.isActive)
+        .animation(.smooth(duration: 0.7), value: model.viewer.isOpen)
         .preferredColorScheme(.dark)
         .environment(\.locale, Locale(identifier: "de_DE"))
+    }
+}
+
+/// Einzelnes Foto, Live-Foto oder Video, das jemand auf dem iPhone geöffnet hat, groß auf dem Fernseher.
+struct TVViewer: View {
+    let viewer: Viewer
+    @State private var near = false
+    var body: some View {
+        GeometryReader { g in
+            ZStack {
+                AmbientBackground()
+                if let b = viewer.backdrop { Image(uiImage: b).resizable().interpolation(.high).scaledToFill().frame(width: g.size.width, height: g.size.height).scaleEffect(near ? 1.2 : 1.05).clipped().transition(.opacity) }
+                if let image = viewer.image {
+                    let k = min(g.size.width / image.size.width, g.size.height / image.size.height), fills = max(g.size.width / image.size.width, g.size.height / image.size.height) / k < 1.12, s = fills ? 1 : 0.92
+                    ZStack {
+                        Image(uiImage: image).resizable().interpolation(.high)
+                        if let p = viewer.player { FilmSurface(player: p).transition(.opacity) }
+                    }
+                    .frame(width: image.size.width * k * s, height: image.size.height * k * s)
+                    .clipShape(.rect(cornerRadius: fills ? 0 : 22, style: .continuous))
+                    .shadow(color: .black.opacity(0.55), radius: 50, y: 20)
+                    .scaleEffect(viewer.player == nil && near ? 1.035 : 1)
+                    .id(viewer.asset?.localIdentifier).transition(.opacity.combined(with: .scale(scale: 0.97)))
+                }
+                if let a = viewer.asset {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let l = a.location, let name = Places.shared.known(l.coordinate) { Text(name).font(.system(size: 40, weight: .semibold, design: .serif)) }
+                        if let d = a.creationDate { Text(d.formatted(.dateTime.weekday(.wide).day().month(.wide).year().locale(Locale(identifier: "de_DE")))).font(.system(size: 26, weight: .medium)).opacity(0.85) }
+                    }
+                    .shadow(color: .black.opacity(0.8), radius: 10).padding(56).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                }
+            }
+            .foregroundStyle(.white)
+        }
+        .onAppear { withAnimation(.easeInOut(duration: 16).repeatForever(autoreverses: true)) { near = true } }
     }
 }
 

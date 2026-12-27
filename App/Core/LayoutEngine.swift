@@ -86,6 +86,58 @@ enum LayoutEngine {
         return total / n + worst * worst * 1.5 + max(0, 0.45 - smallest / fair) * 2
     }
 
+    /// Lage des Fotos in der Zelle, bei der kein Gesicht angeschnitten wird. Geht das beim Füllen nicht,
+    /// wird das Foto kleiner, bis alle wichtigen Gesichter ganz zu sehen sind.
+    /// - Parameter inset: Rand der Zelle, den schräge Kanten verdecken.
+    /// - Returns: Lage und der größte Zoom um den Fokus, bei dem alles ganz bleibt.
+    static func frame(aspect: CGFloat, cell: CGSize, focus: CGRect?, faces: [CGRect], inset: CGSize = .zero) -> (rect: CGRect, maxZoom: CGFloat) {
+        let base = fill(aspect: aspect, cell: cell, focus: focus)
+        guard !faces.isEmpty, cell.width > 0, cell.height > 0, aspect > 0 else { return (base, .infinity) }
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1), largest = faces.map { $0.width * $0.height }.max()!
+        // Haare, Kinn und etwas Luft gehören dazu.
+        let heads = faces.map { ($0.width * $0.height / largest, CGRect(x: $0.minX - $0.width * 0.14, y: $0.minY - $0.height * 0.32, width: $0.width * 1.28, height: $0.height * 1.46).intersection(unit)) }
+        let window = CGRect(origin: .zero, size: cell).insetBy(dx: min(inset.width, cell.width * 0.3), dy: min(inset.height, cell.height * 0.3))
+        func cost(_ r: CGRect) -> CGFloat {
+            heads.reduce(0) { sum, h in
+                let (weight, box) = h, f = CGRect(x: r.minX + box.minX * r.width, y: r.minY + box.minY * r.height, width: box.width * r.width, height: box.height * r.height)
+                // Was am Rand des Fotos selbst endet, lässt sich nicht retten.
+                let seen = f.intersection(window), part = seen.isNull ? 0 : seen.width * seen.height / max(f.width * f.height, 0.0001)
+                if part > 0.995 { return sum }
+                return sum + (part < 0.02 ? (weight > 0.3 ? 5 : 0.2) : 10 * max(0.3, weight))
+            }
+        }
+        func options(_ side: CGFloat, _ room: CGFloat, _ lo: CGFloat, _ hi: CGFloat, _ start: CGFloat, _ edges: [(CGFloat, CGFloat)]) -> [CGFloat] {
+            if side <= room + 0.01 { return [(room - side) / 2] }
+            let all = [start] + edges.flatMap { [lo - $0.0 * side + 0.5, hi - $0.1 * side - 0.5] }
+            return all.map { min(0, max(room - side, $0)) }
+        }
+        let whole = min(cell.width / base.width, cell.height / base.height)
+        let edgesX = heads.map { ($0.1.minX, $0.1.maxX) } + [heads.reduce(heads[0].1) { $0.union($1.1) }].map { ($0.minX, $0.maxX) }
+        let edgesY = heads.map { ($0.1.minY, $0.1.maxY) } + [heads.reduce(heads[0].1) { $0.union($1.1) }].map { ($0.minY, $0.maxY) }
+        var best = base, bestCost = CGFloat.infinity
+        search: for step in 0...12 {
+            let k = 1 - (1 - whole) * CGFloat(step) / 12, w = base.width * k, h = base.height * k
+            let startX = base.midX - w / 2, startY = base.midY - h / 2
+            for x in options(w, cell.width, window.minX, window.maxX, startX, edgesX) { for y in options(h, cell.height, window.minY, window.maxY, startY, edgesY) {
+                let r = CGRect(x: x, y: y, width: w, height: h)
+                let c = cost(r) + CGFloat(step) * 0.05 + (abs(x - startX) / cell.width + abs(y - startY) / cell.height) * 0.04
+                if c < bestCost { best = r; bestCost = c }
+            } }
+            if bestCost < 1.5 { break search }
+        }
+        let c = focus.map { CGPoint(x: best.minX + $0.midX * best.width, y: best.minY + $0.midY * best.height) } ?? CGPoint(x: best.midX, y: best.midY)
+        var zoom = CGFloat.infinity
+        for (_, b) in heads {
+            let f = CGRect(x: best.minX + b.minX * best.width, y: best.minY + b.minY * best.height, width: b.width * best.width, height: b.height * best.height)
+            guard window.insetBy(dx: -1, dy: -1).contains(f) else { continue }
+            if f.maxX > c.x { zoom = min(zoom, (window.maxX - c.x) / (f.maxX - c.x)) }
+            if f.minX < c.x { zoom = min(zoom, (c.x - window.minX) / (c.x - f.minX)) }
+            if f.maxY > c.y { zoom = min(zoom, (window.maxY - c.y) / (f.maxY - c.y)) }
+            if f.minY < c.y { zoom = min(zoom, (c.y - window.minY) / (c.y - f.minY)) }
+        }
+        return (best, max(1, zoom))
+    }
+
     /// Lage des ganzen Fotos relativ zur Zelle, sodass die Zelle gefüllt und der Fokus sichtbar ist.
     static func fill(aspect: CGFloat, cell: CGSize, focus: CGRect?) -> CGRect {
         guard cell.width > 0, cell.height > 0, aspect > 0 else { return CGRect(origin: .zero, size: cell) }

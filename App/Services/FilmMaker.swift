@@ -32,11 +32,14 @@ import SwiftUI
 
     private func make(title: String, subtitle: String, assets: [PHAsset], insights: [String: Insight], settings: ShowSettings, count: Int, music: Track) async throws -> URL {
         let size = CGSize(width: 1920, height: 1080)
-        var pages: [CGImage] = []
+        let folder = FileManager.default.temporaryDirectory.appending(path: "film-" + UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var pages: [URL] = []
         func render(_ slide: Slide) {
             let r = ImageRenderer(content: SlideView(slide: slide, size: size, settings: settings, isStill: true).environment(\.locale, Locale(identifier: "de_DE")))
             r.scale = 1; r.isOpaque = true
-            if let cg = r.cgImage { pages.append(cg) }
+            if let data = r.uiImage?.jpegData(compressionQuality: 0.93) { let url = folder.appending(path: "\(pages.count).jpg"); if (try? data.write(to: url)) != nil { pages.append(url) } }
         }
         let chosen = Self.pick(assets, insights: insights, count: count)
         for (i, a) in chosen.enumerated() {
@@ -50,47 +53,56 @@ import SwiftUI
             var info = SlideInfo()
             if let d = a.creationDate { info.title = d.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "de_DE"))) }
             if let l = a.location, let name = await Places.shared.name(l, wait: 2) { info.subtitle = info.title; info.title = name }
-            render(Slide(content: .photos(.hero), items: [SlideItem(asset: a, image: image, focus: insights[a.localIdentifier]?.focus)], backdrop: await PhotoAnalyzer.backdrop(image), info: info))
+            render(Slide(content: .photos(.hero), items: [SlideItem(asset: a, image: image, focus: insights[a.localIdentifier]?.focus, faces: insights[a.localIdentifier]?.boxes ?? [])], backdrop: await PhotoAnalyzer.backdrop(image), info: info))
             state = .working(0.4 * Double(i + 1) / Double(chosen.count))
         }
         guard pages.count > 1 else { throw NSError(domain: "Film", code: 1, userInfo: [NSLocalizedDescriptionKey: "Es ließen sich nicht genug Bilder laden."]) }
-        let silent = FileManager.default.temporaryDirectory.appending(path: "film-stumm.mp4")
+        let silent = folder.appending(path: "stumm.mp4")
         let name = title.components(separatedBy: CharacterSet.alphanumerics.union(.whitespaces).inverted).joined().trimmingCharacters(in: .whitespaces)
         let out = FileManager.default.temporaryDirectory.appending(path: (name.isEmpty ? "Schöne Momente" : name) + ".mp4")
         try await Self.write(pages, to: silent) { p in Task { @MainActor [weak self] in if case .working = self?.state { self?.state = .working(0.4 + 0.5 * p) } } }
-        try await Self.addMusic(music, to: silent, out: out)
-        try? FileManager.default.removeItem(at: silent)
+        try await Self.addMusic([music], volume: 0.9, to: silent, out: out)
         return out
     }
 
     /// Sanfter Zoom, weiche Überblendungen, Ein- und Ausblenden.
-    @concurrent private static func write(_ pages: [CGImage], to url: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+    @concurrent private static func write(_ pages: [URL], to url: URL, hold: Int = 105, blend: Int = 30, gentle: Bool = false, progress: @escaping @Sendable (Double) -> Void) async throws {
         try? FileManager.default.removeItem(at: url)
-        let w = 1920, h = 1080, fps = 30, hold = 105, blend = 30
+        let w = 1920, h = 1080, fps = 30
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 12_000_000]])
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
         writer.add(input)
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: .zero)
-        let context = CIContext(options: [.cacheIntermediates: false]), box = CGRect(x: 0, y: 0, width: w, height: h), images = pages.map { CIImage(cgImage: $0) }
-        let black = CIImage(color: .black).cropped(to: box), total = images.count * hold + blend
+        let context = CIContext(options: [.cacheIntermediates: false]), box = CGRect(x: 0, y: 0, width: w, height: h)
+        // Nur die gerade sichtbaren Seiten liegen im Speicher.
+        var near: [Int: CIImage] = [:]
+        func image(_ i: Int) -> CIImage {
+            if let hit = near[i] { return hit }
+            near = near.filter { abs($0.key - i) <= 1 }
+            let made = UIImage(contentsOfFile: pages[i].path(percentEncoded: false))?.preparingForDisplay()?.cgImage.map { CIImage(cgImage: $0) } ?? CIImage(color: .gray).cropped(to: box)
+            near[i] = made
+            return made
+        }
+        let black = CIImage(color: .black).cropped(to: box), total = pages.count * hold + blend
         func page(_ i: Int, _ frame: Int) -> CIImage {
             let t = CGFloat(frame - i * hold) / CGFloat(hold + blend), z = 1 + 0.05 * (i % 2 == 0 ? t : 1 - t)
-            return images[i].transformed(by: CGAffineTransform(translationX: CGFloat(w) / 2 * (1 - z), y: CGFloat(h) / 2 * (1 - z)).scaledBy(x: z, y: z)).cropped(to: box)
+            return image(i).transformed(by: CGAffineTransform(translationX: CGFloat(w) / 2 * (1 - z), y: CGFloat(h) / 2 * (1 - z)).scaledBy(x: z, y: z)).cropped(to: box)
         }
         for f in 0..<total {
             if Task.isCancelled { writer.cancelWriting(); throw CancellationError() }
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(4)) }
-            let i = min(f / hold, images.count - 1), into = f - i * hold
+            let i = min(f / hold, pages.count - 1), into = f - i * hold
             func mix(_ a: CIImage, _ b: CIImage, _ t: CGFloat) -> CIImage { a.applyingFilter("CIDissolveTransition", parameters: ["inputTargetImage": b, "inputTime": t * t * (3 - 2 * t)]) }
-            var image = page(i, f)
-            if into < blend { image = mix(i == 0 ? black : page(i - 1, f), image, CGFloat(into) / CGFloat(blend)) }
-            if f > total - blend { image = mix(black, image, CGFloat(total - f) / CGFloat(blend)) }
+            var frame = page(i, f)
+            if into < blend { frame = mix(i == 0 ? black : page(i - 1, f), frame, CGFloat(into) / CGFloat(blend)) }
+            if f > total - blend { frame = mix(black, frame, CGFloat(total - f) / CGFloat(blend)) }
             var made: CVPixelBuffer?
             guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let buffer = made else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
-            autoreleasepool { context.render(image, to: buffer, bounds: box, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) }
+            autoreleasepool { context.render(frame, to: buffer, bounds: box, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) }
             guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(f), timescale: CMTimeScale(fps))) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+            if gentle, f % 2 == 0 { try await Task.sleep(for: .milliseconds(ProcessInfo.processInfo.thermalState.rawValue > 0 ? 40 : 14)) }
             if f % 15 == 0 { progress(Double(f) / Double(total)) }
         }
         input.markAsFinished()
@@ -98,25 +110,90 @@ import SwiftUI
         if writer.status != .completed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
     }
 
-    @concurrent private static func addMusic(_ track: Track, to video: URL, out: URL) async throws {
+    @concurrent private static func addMusic(_ tracks: [Track], volume: Float, to video: URL, out: URL) async throws {
         try? FileManager.default.removeItem(at: out)
         let film = AVURLAsset(url: video), length = try await film.load(.duration), mix = AVMutableComposition()
         guard let source = try await film.loadTracks(withMediaType: .video).first, let v = mix.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw CocoaError(.fileReadCorruptFile) }
         try v.insertTimeRange(CMTimeRange(start: .zero, duration: length), of: source, at: .zero)
         let audio = AVMutableAudioMix()
-        if let url = track.url, let a = mix.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-            let song = AVURLAsset(url: url), songLength = try await song.load(.duration)
-            if let t = try await song.loadTracks(withMediaType: .audio).first {
-                var at = CMTime.zero
-                while at < length { let part = min(songLength, length - at); try a.insertTimeRange(CMTimeRange(start: .zero, duration: part), of: t, at: at); at = at + part }
+        let songs = tracks.compactMap(\.url).map { AVURLAsset(url: $0) }
+        if !songs.isEmpty, let a = mix.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            var at = CMTime.zero, i = 0
+            while at < length, i < 500 {
+                let song = songs[i % songs.count]; i += 1
+                guard let t = try await song.loadTracks(withMediaType: .audio).first else { continue }
+                let part = min(try await song.load(.duration), length - at); try a.insertTimeRange(CMTimeRange(start: .zero, duration: part), of: t, at: at); at = at + part
+            }
+            if at > .zero {
                 let p = AVMutableAudioMixInputParameters(track: a), fade = CMTime(seconds: min(3, length.seconds / 3), preferredTimescale: 600)
-                p.setVolumeRamp(fromStartVolume: 0, toEndVolume: 0.9, timeRange: CMTimeRange(start: .zero, duration: CMTime(seconds: 1, preferredTimescale: 600)))
-                p.setVolumeRamp(fromStartVolume: 0.9, toEndVolume: 0, timeRange: CMTimeRange(start: length - fade, duration: fade))
+                p.setVolumeRamp(fromStartVolume: 0, toEndVolume: volume, timeRange: CMTimeRange(start: .zero, duration: CMTime(seconds: 1, preferredTimescale: 600)))
+                p.setVolumeRamp(fromStartVolume: volume, toEndVolume: 0, timeRange: CMTimeRange(start: length - fade, duration: fade))
                 audio.inputParameters = [p]
             }
         }
         guard let export = AVAssetExportSession(asset: mix, presetName: AVAssetExportPresetHighestQuality) else { throw CocoaError(.fileWriteUnknown) }
         export.audioMix = audio
         try await export.export(to: out, as: .mp4)
+    }
+
+    nonisolated private static let pattern = [1, 3, 2, 1, 4, 2]
+    nonisolated private static func pageCount(_ minutes: Int) -> Int { max(4, minutes * 10) }
+    /// So viele Bilder braucht ein langer Film.
+    nonisolated static func need(_ minutes: Int) -> Int { (0..<pageCount(minutes)).reduce(0) { $0 + pattern[$1 % pattern.count] } }
+
+    /// Langer Film für die Zeit außerhalb der App. Entsteht komplett neben der Oberfläche, damit die Show nicht ruckelt.
+    @concurrent static func long(title: String, assets: [PHAsset], insights: [String: Insight], minutes: Int, volume: Double, gentle: Bool, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "weiter-" + UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let want = pageCount(minutes)
+        var rest = assets[...], pages: [URL] = []
+        while pages.count < want, !rest.isEmpty {
+            try Task.checkCancellation()
+            let part = rest.prefix(pattern[pages.count % pattern.count]); rest = rest.dropFirst(part.count)
+            var items: [(UIImage, Insight?)] = []
+            for a in part { if let image = await ImageLoader.shared.load(a, maxPixel: part.count == 1 ? 1920 : 1200, timeout: 15)?.image { items.append((image, insights[a.localIdentifier])) } }
+            guard !items.isEmpty else { continue }
+            var place: String?
+            if let l = part.compactMap(\.location).first { place = await MainActor.run { Places.shared.known(l.coordinate) } }
+            let when = await ShowEngine.describe(part.compactMap(\.creationDate).sorted()), n = pages.count
+            let data = autoreleasepool { page(items, title: place ?? when, subtitle: place == nil ? "" : when, seed: UInt64(n)) }
+            let url = folder.appending(path: "\(n).jpg")
+            if let data { try data.write(to: url); pages.append(url) }
+            progress(0.4 * Double(pages.count) / Double(want))
+            if gentle { try await Task.sleep(for: .milliseconds(250)) }
+        }
+        guard pages.count > 1 else { throw NSError(domain: "Film", code: 1, userInfo: [NSLocalizedDescriptionKey: "Es ließen sich nicht genug Bilder laden."]) }
+        let silent = folder.appending(path: "stumm.mp4"), out = FileManager.default.temporaryDirectory.appending(path: "weiter-\(UUID().uuidString.prefix(8)).mp4")
+        try await write(pages, to: silent, hold: 180, blend: 40, gentle: gentle) { progress(0.4 + 0.55 * $0) }
+        try await addMusic(Track.allCases.shuffled(), volume: Float(volume), to: silent, out: out)
+        return out
+    }
+
+    /// Zeichnet eine Collage in Full HD, ohne die Oberfläche zu brauchen.
+    nonisolated static func page(_ items: [(UIImage, Insight?)], title: String, subtitle: String, seed: UInt64) -> Data? {
+        let size = CGSize(width: 1920, height: 1080), format = UIGraphicsImageRendererFormat()
+        format.scale = 1; format.opaque = true
+        let gap: CGFloat = items.count == 1 ? 0 : 16
+        let rects = LayoutEngine.mosaic(items: items.map { LayoutItem(aspect: $0.0.size.width / max(1, $0.0.size.height), focus: $0.1?.focus) }, in: size, gap: gap, margin: gap, seed: seed)
+        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.93) { c in
+            let g = c.cgContext, first = items[0].0
+            // Weichgezeichneter Grund: stark verkleinert und wieder aufgezogen.
+            let tiny = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 14), format: format).image { _ in first.draw(in: LayoutEngine.fill(aspect: first.size.width / max(1, first.size.height), cell: CGSize(width: 24, height: 14), focus: nil)) }
+            g.interpolationQuality = .high; tiny.draw(in: CGRect(origin: .zero, size: size))
+            UIColor(white: 0, alpha: 0.35).setFill(); g.fill(CGRect(origin: .zero, size: size))
+            for ((image, insight), r) in zip(items, rects) {
+                g.saveGState()
+                UIBezierPath(roundedRect: r, cornerRadius: gap == 0 ? 0 : 22).addClip()
+                let f = LayoutEngine.frame(aspect: image.size.width / max(1, image.size.height), cell: r.size, focus: insight?.focus, faces: insight?.boxes ?? []).rect
+                image.draw(in: f.offsetBy(dx: r.minX, dy: r.minY))
+                g.restoreGState()
+            }
+            let shade = CGGradient(colorsSpace: nil, colors: [UIColor.clear.cgColor, UIColor(white: 0, alpha: 0.72).cgColor] as CFArray, locations: nil)!
+            g.drawLinearGradient(shade, start: CGPoint(x: 0, y: 760), end: CGPoint(x: 0, y: 1080), options: [])
+            func font(_ s: CGFloat, _ w: UIFont.Weight) -> UIFont { let f = UIFont.systemFont(ofSize: s, weight: w); return f.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: s) } ?? f }
+            (title as NSString).draw(in: CGRect(x: 80, y: subtitle.isEmpty ? 960 : 910, width: 1760, height: 70), withAttributes: [.font: font(54, .semibold), .foregroundColor: UIColor.white])
+            if !subtitle.isEmpty { (subtitle as NSString).draw(in: CGRect(x: 80, y: 984, width: 1760, height: 44), withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .medium), .foregroundColor: UIColor(white: 1, alpha: 0.85)]) }
+        }
     }
 }

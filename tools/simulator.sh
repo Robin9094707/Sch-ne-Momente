@@ -15,12 +15,17 @@ run -seed -render; F="$(xcrun simctl get_app_container $D $A data)/Documents"
 for i in $(seq 240); do [ -e "$F/fertig" ] && break; sleep 1; done
 [ -e "$F/fertig" ] || { echo "error: Collagen wurden nicht fertig"; sample SchoeneMomente 2 -file build/shots/haenger.txt >/dev/null; BAD=1; }
 cat "$F/mediathek"; echo; cat "$F/fertig"; echo; cp "$F"/tv-*.png build/shots/; stop; say gerendert
-run -warten; for i in $(seq 120); do [ -e "$F/index" ] && break; sleep 1; done
+run -warten; for i in $(seq 240); do [ -e "$F/index" ] && break; sleep 1; done
 shot 1-heute; cat "$F/index" || { echo "error: Index wurde nicht fertig"; BAD=1; }; echo; stop
 for t in people discover settings; do run -tab $t; sleep 7; shot 1-$t; stop; done
 run -tab search -suche 'Himmel Juni 2019'; sleep 9; shot 1-suche; stop
 run -fernseher -autostart carousel 4; sleep 12; shot 5-fernbedienung; stop
 for s in postcard:1 carousel:4 clip:1; do run -autostart ${s%:*} ${s#*:}; sleep 11; shot 2-${s%:*}; stop; done
+run -bedeutung; for i in $(seq 180); do [ -e "$F/bedeutung" ] && break; sleep 1; done; cat "$F/bedeutung"; echo; stop
+grep -q "Modell true" "$F/bedeutung" && ! grep -q "Modell fehlt" "$F/bedeutung" || { echo "error: Bedeutungssuche geht nicht"; BAD=1; }
+run -wunsch 'Schöne Momente mit bunten Hügeln'; sleep 12; shot 1-wunsch; stop
+run -betrachter; sleep 7; shot 8-tv-video; sleep 7; shot 8-tv-foto; stop
+run -gesichter -autostart mosaic 3; sleep 14; shot 6-gesichter; stop
 run -sammlung; sleep 8; shot 1-sammlung; stop; run -zahlen; sleep 8; shot 1-zahlen; stop
 run -autostart place 1; for i in 1 2 3 4 5 6 7 8 9 10 11; do sleep 1; shot 3-flug-$i; done; stop
 # Übergänge im Lauf: mehrere Folien hintereinander, es muss immer ein Bild zu sehen sein.
@@ -28,6 +33,6 @@ run -autostart mosaic 3; sleep 2; for i in $(seq 1 24); do sleep 0.5; shot 4-lau
 run -personen; for i in $(seq 180); do [ -e "$F/personen" ] && break; sleep 1; done; cat "$F/personen" || BAD=1; echo; grep -q "durchgerutscht 0 " "$F/personen" || { echo "error: Ausgeblendete Person ist zu sehen"; BAD=1; }
 sleep 4; shot 6-personen; sleep 9; shot 6-fernbedienung; sleep 6; stop
 run -tvlauf -autostart alle 0; sleep 6; for i in $(seq 1 50); do sleep 0.4; shot 7-tv-$i; done; stop
-run -film; for i in $(seq 150); do [ -e "$F/filmtext" ] && break; sleep 1; done; cat "$F/filmtext"; echo; cp "$F/film.mp4" build/shots/; stop; say fotografiert
+run -film; for i in $(seq 300); do [ -e "$F/filmtext" ] && break; sleep 1; done; cat "$F/filmtext"; echo; cp "$F/film.mp4" "$F/weiter.mp4" build/shots/; stop; say fotografiert
 "${XC[@]}" -parallel-testing-enabled NO test-without-building | grep -E "error:|Test Case.*(passed|failed)|TEST|Unbekannte"; T=$?
 cp ~/Library/Logs/DiagnosticReports/SchoeneMomente*.ips build/shots/ 2>/dev/null; say fertig; exit $((T + ${BAD:-0}))

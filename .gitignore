@@ -3,3 +3,4 @@ build/
 .DS_Store
 App/Info.plist
 __pycache__/
+App/Resources/Modell/

@@ -84,6 +84,22 @@ static PHFetchOptions *options(BOOL people) {
     } @catch (NSException *e) { return @[]; }
 }
 
++ (NSArray<NSDictionary<NSString *, id> *> *)facesInAsset:(PHAsset *)asset {
+    NSMutableArray *out = [NSMutableArray array];
+    @try {
+        Class personClass = NSClassFromString(@"PHPerson"), faceClass = NSClassFromString(@"PHFace");
+        id faces = call2(faceClass, @"fetchFacesInAsset:options:", asset, options(NO));
+        if (![faces isKindOfClass:PHFetchResult.class]) return @[];
+        for (id f in (PHFetchResult *)faces) {
+            id persons = call2(personClass, @"fetchPersonWithFace:options:", f, options(NO));
+            id person = [persons isKindOfClass:PHFetchResult.class] ? [persons firstObject] : persons;
+            NSString *ident = person ? value(person, @"localIdentifier") : nil;
+            if (ident) [out addObject:@{@"id": ident, @"x": value(f, @"centerX") ?: @0.5, @"y": value(f, @"centerY") ?: @0.5, @"size": value(f, @"size") ?: @0}];
+        }
+    } @catch (NSException *e) { return @[]; }
+    return out;
+}
+
 + (NSArray<NSString *> *)personIdentifiersInAsset:(PHAsset *)asset {
     @try {
         id persons = call2(NSClassFromString(@"PHPerson"), @"fetchPersonsInAsset:options:", asset, options(NO));

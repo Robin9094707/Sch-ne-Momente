@@ -1,3 +1,4 @@
+import AVFoundation
 import Charts
 import MapKit
 import Photos
@@ -14,15 +15,18 @@ extension View {
 
 struct ShowcaseView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     let showcase: Showcase
     @State private var assets: [PHAsset]?
     @State private var opened: Opened?
     @State private var showFilm = false
+    @State private var showAway = false
     private struct Opened: Identifiable { let id: String }
 
     private var best: PHAsset? {
         (assets ?? []).filter { $0.mediaType == .image }.max { score($0) < score($1) } ?? assets?.first
     }
+    private var wish: Wish? { if case .wish(let id) = showcase.source { model.search.wish(id) } else { nil } }
     private func score(_ a: PHAsset) -> Float { (model.index.insights[a.localIdentifier]?.score ?? 0) + (a.isFavorite ? 0.7 : 0) }
 
     var body: some View {
@@ -45,12 +49,13 @@ struct ShowcaseView: View {
                             Task { await model.play(.picked(best.map(\.localIdentifier)), title: "Das Beste: \(showcase.title)", fresh: true) }
                         } label: { Image(systemName: "star.fill").frame(width: 28, height: 36) }.buttonStyle(.glass).accessibilityLabel("Nur die 40 besten Bilder abspielen")
                     }
+                    Button { showAway = true } label: { Image(systemName: "airplay.video").frame(width: 28, height: 36) }.buttonStyle(.glass).accessibilityLabel("Ohne App auf dem Fernseher weiterlaufen lassen")
                     Button { showFilm = true } label: { Image(systemName: "film.stack").frame(width: 28, height: 36) }.buttonStyle(.glass).accessibilityLabel("Film erstellen")
                 }
                 .disabled(assets?.isEmpty != false || model.isPreparing).padding(.horizontal, 20)
                 if let session, !session.seen.isEmpty { ProgressView(value: session.fraction) { Text("\(session.seen.count.formatted()) von \(session.total.formatted()) gesehen").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal, 24) }
                 if let assets {
-                    if assets.isEmpty { ContentUnavailableView("Hier ist noch nichts", systemImage: "photo.on.rectangle.angled", description: Text("Sobald deine Fotos entdeckt sind, füllt sich diese Sammlung.")) } else { PhotoGrid(assets: assets) { opened = Opened(id: $0.localIdentifier) } }
+                    if assets.isEmpty { ContentUnavailableView("Hier ist noch nichts", systemImage: "photo.on.rectangle.angled", description: Text("Sobald deine Fotos entdeckt sind, füllt sich diese Sammlung.")) } else { PhotoGrid(assets: assets, judge: wish == nil ? nil : { a, fits in if var w = wish { w.judge(a.localIdentifier, fits); model.search.keep(w) } }) { opened = Opened(id: $0.localIdentifier) } }
                 } else { ProgressView().padding(40) }
             }
             .padding(.bottom, 40)
@@ -58,8 +63,11 @@ struct ShowcaseView: View {
         .ignoresSafeArea(edges: .top)
         .background { AmbientBackground() }
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: model.veilRevision) { assets = await model.assets(of: showcase.source).assets }
+        .toolbar { if let w = wish { Menu("Mehr", systemImage: "ellipsis") { Button("Sammlung löschen", systemImage: "trash", role: .destructive) { model.search.remove(w); dismiss() } } } }
+        .task(id: "\(model.veilRevision)\(wish?.liked.count ?? 0)-\(wish?.disliked ?? [])") { assets = await model.assets(of: showcase.source).assets }
         .fullScreenCover(item: $opened) { PhotoViewer(assets: assets ?? [], id: $0.id) }
+        
+        .sheet(isPresented: $showAway) { ScrollView { VStack(alignment: .leading, spacing: 18) { Label("Ohne App weiterlaufen", systemImage: "airplay.video").font(.title2.weight(.semibold)); Text("iOS hält Apps an, sobald du sie verlässt. Deshalb entsteht hier eine fertige Show mit Musik, die per AirPlay weiterspielt, auch wenn du andere Apps nutzt.").foregroundStyle(.secondary); AwayView(title: showcase.title, assets: assets ?? []) }.padding(28) }.preferredColorScheme(.dark).presentationDetents([.medium, .large]) }
         .sheet(isPresented: $showFilm) { FilmView(title: showcase.title, assets: assets ?? []).presentationDetents([.medium, .large]) }
     }
 
@@ -86,6 +94,8 @@ struct ShowcaseView: View {
 
 struct PhotoGrid: View {
     let assets: [PHAsset]
+    /// Nur bei beschriebenen Sammlungen: passt das Bild oder nicht?
+    var judge: ((PHAsset, Bool) -> Void)?
     let open: (PHAsset) -> Void
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 4)], spacing: 4) {
@@ -94,9 +104,11 @@ struct PhotoGrid: View {
                     AssetImage(asset: a, pixel: 360).aspectRatio(1, contentMode: .fit).clipShape(.rect(cornerRadius: 10, style: .continuous))
                         .overlay(alignment: .bottomTrailing) {
                             if a.mediaType == .video { Label(Duration.seconds(a.duration).formatted(.time(pattern: .minuteSecond)), systemImage: "video.fill").labelStyle(.titleOnly).font(.caption2.weight(.semibold)).foregroundStyle(.white).shadow(radius: 3).padding(6) }
+                            else if a.mediaSubtypes.contains(.photoLive) { Image(systemName: "livephoto").font(.caption2).foregroundStyle(.white).shadow(radius: 3).padding(6) }
                             else if a.isFavorite { Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.white).shadow(radius: 3).padding(6) }
                         }
                 }
+                .contextMenu { if let judge { Button("Genau das meine ich", systemImage: "hand.thumbsup") { judge(a, true) }; Button("Passt nicht", systemImage: "hand.thumbsdown", role: .destructive) { judge(a, false) } } }
                 .buttonStyle(PressStyle()).accessibilityLabel(a.creationDate.map { "Bild vom " + $0.formatted(date: .long, time: .omitted) } ?? "Bild")
             }
         }
@@ -106,24 +118,47 @@ struct PhotoGrid: View {
 
 /// Einzelbilder groß ansehen, wischen und heranzoomen.
 struct PhotoViewer: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let assets: [PHAsset]
+    @State private var assets: [PHAsset]
     @State private var id: String?
     @State private var zoom: CGFloat = 1
-    init(assets: [PHAsset], id: String) { self.assets = assets; _id = State(initialValue: id) }
+    @State private var showFaces = false
+    @State private var seek: Double?
+    @State private var hint: String?
+    init(assets: [PHAsset], id: String) { _assets = State(initialValue: assets); _id = State(initialValue: id) }
+    private var asset: PHAsset? { assets.first { $0.localIdentifier == id } }
 
     var body: some View {
+        let viewer = model.viewer
         ZStack {
             Color.black.ignoresSafeArea()
+            if let b = viewer.backdrop { Color.clear.overlay { Image(uiImage: b).resizable().scaledToFill().opacity(0.55) }.clipped().ignoresSafeArea().transition(.opacity) }
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 0) { ForEach(assets, id: \.localIdentifier) { a in FullImage(asset: a).containerRelativeFrame([.horizontal, .vertical]).id(a.localIdentifier) } }.scrollTargetLayout()
+                LazyHStack(spacing: 0) { ForEach(assets, id: \.localIdentifier) { a in FullImage(asset: a, player: viewer.asset?.localIdentifier == a.localIdentifier ? viewer.player : nil).containerRelativeFrame([.horizontal, .vertical]).id(a.localIdentifier) } }.scrollTargetLayout()
             }
             .scrollTargetBehavior(.paging).scrollPosition(id: $id).scrollIndicators(.hidden).ignoresSafeArea()
             .scaleEffect(zoom).gesture(MagnifyGesture().onChanged { zoom = max(1, min(5, $0.magnification)) }.onEnded { _ in withAnimation(.smooth) { zoom = 1 } })
-            VStack {
-                HStack { Spacer(); Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 28, height: 32) }.buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Schließen") }
+            VStack(spacing: 12) {
+                HStack {
+                    if model.tv != nil { Label("Auf dem Fernseher", systemImage: "tv.fill").font(.footnote.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 9).glassEffect() }
+                    Spacer()
+                    round("xmark", "Schließen") { dismiss() }
+                }
                 Spacer()
-                if let a = assets.first(where: { $0.localIdentifier == id }) {
+                if let hint { Text(hint).font(.footnote).padding(.horizontal, 16).padding(.vertical, 9).glassEffect().transition(.opacity) }
+                if viewer.player != nil, viewer.length > 4 { scrubber }
+                GlassEffectContainer(spacing: 12) {
+                    HStack(spacing: 12) {
+                        if viewer.player != nil {
+                            round(viewer.isPlaying ? "pause.fill" : "play.fill", viewer.isPlaying ? "Pause" : "Abspielen") { viewer.toggle() }
+                            round(viewer.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", viewer.isMuted ? "Ton an" : "Ton aus") { viewer.isMuted.toggle() }
+                        }
+                        round("person.crop.circle.badge.questionmark", "Wer ist hier zu sehen?") { showFaces = true }
+                        if MeaningModel.isAvailable { round("sparkle.magnifyingglass", "Ähnliche Bilder") { similar() } }
+                    }
+                }
+                if let a = asset {
                     VStack(spacing: 2) {
                         if let l = a.location, let name = Places.shared.known(l.coordinate) { Text(name).font(.headline) }
                         if let d = a.creationDate { Text(d.formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute().locale(Locale(identifier: "de_DE")))).font(.footnote).foregroundStyle(.secondary) }
@@ -134,16 +169,47 @@ struct PhotoViewer: View {
             .padding(16)
         }
         .preferredColorScheme(.dark)
+        .task(id: id) { if let asset { viewer.open(asset) } }
+        .onDisappear { viewer.close() }
+        .sheet(isPresented: $showFaces) { if let asset { FaceView(assets: [asset]) } }
+    }
+
+    private var scrubber: some View {
+        TimelineView(.animation(minimumInterval: 0.2)) { _ in
+            Slider(value: Binding(get: { seek ?? min(model.viewer.time, model.viewer.length) }, set: { seek = $0; model.viewer.time = $0 }), in: 0...max(0.1, model.viewer.length)) { Text("Stelle im Video") } onEditingChanged: { if !$0 { seek = nil } }
+                .padding(.horizontal, 18).padding(.vertical, 8).glassEffect()
+        }
+    }
+
+    private func round(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).contentTransition(.symbolEffect(.replace)).frame(width: 28, height: 32) }.buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(label)
+    }
+
+    /// Blättert ab hier durch Bilder, die diesem ähneln.
+    private func similar() {
+        guard let asset else { return }
+        Task {
+            let ids = await SearchService.similar(to: asset.localIdentifier).filter { $0 != asset.localIdentifier }
+            let rank = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+            let list = await PhotoLibrary.assets(ids: ids).filter(model.allows).sorted { rank[$0.localIdentifier, default: 0] < rank[$1.localIdentifier, default: 0] }
+            withAnimation { hint = list.isEmpty ? "Noch keine ähnlichen Bilder gefunden" : "\(list.count) ähnliche Bilder, wische nach links" }
+            if !list.isEmpty { assets = [asset] + list; id = asset.localIdentifier }
+            try? await Task.sleep(for: .seconds(3)); withAnimation { hint = nil }
+        }
     }
 }
 
 private struct FullImage: View {
     let asset: PHAsset
+    var player: AVPlayer?
     @State private var image: UIImage?
     var body: some View {
-        ZStack { if let image { Image(uiImage: image).resizable().scaledToFit().transition(.opacity) } }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .task { if let r = await ImageLoader.shared.load(asset, maxPixel: 2200) { withAnimation { image = r.image } } }
+        ZStack {
+            if let image { Image(uiImage: image).resizable().scaledToFit().transition(.opacity) }
+            if let player { FilmSurface(player: player).transition(.opacity) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task { if let r = await ImageLoader.shared.load(asset, maxPixel: 2200) { withAnimation { image = r.image } } }
     }
 }
 

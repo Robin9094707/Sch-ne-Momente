@@ -11,6 +11,10 @@ import SwiftUI
     let discover = Discover()
     let search = SearchService()
     let film = FilmMaker()
+    let viewer = Viewer()
+    let away = AwayPlayer()
+    private var pausedForViewer = false
+    private var awayTask: Task<Void, Never>?
     let show: ShowEngine
     var tab = Tab.today
     var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -29,7 +33,7 @@ import SwiftUI
     var choice: Choice?
     private var hasBegun = false
     /// Auflösung des Fernsehers, sobald einer per AirPlay oder Kabel verbunden ist.
-    var tv: CGSize? { didSet { updateCanvas(); if tv == nil { isRemoteHidden = false } } }
+    var tv: CGSize? { didSet { updateCanvas(); if oldValue == nil, tv != nil { renewAway() }; if tv == nil { isRemoteHidden = false } } }
     @ObservationIgnored var deviceCanvas = CGSize(width: 1206, height: 2622) { didSet { updateCanvas() } }
 
     private init() {
@@ -39,7 +43,12 @@ import SwiftUI
         index.onClusters = { [people] in await people.receive($0) }
         show.namesOn = { [people] in await people.names(on: $0) }
         show.placeNames = { [discover] in discover.places.map { $0.title.components(separatedBy: ",")[0] }.filter { !$0.isEmpty } }
-        NowPlaying.shared.connect(show)
+        NowPlaying.shared.connect(show, away: away)
+        away.isAllowed = { [weak self] a in self.map { $0.allows(a) && !$0.show.sessions.blocked.contains(a.localIdentifier) } ?? false }
+        viewer.onOpen = { [weak self] open in
+            guard let show = self?.show, show.isActive else { return }
+            if open { if !show.isPaused { show.togglePause(); self?.pausedForViewer = true } } else if self?.pausedForViewer == true { self?.pausedForViewer = false; if show.isPaused { show.togglePause() } }
+        }
         people.onGrowth = { [weak self] in
             guard let self, let source = self.show.session?.source else { return }
             if case .people = source {} else if self.people.hidden.isEmpty { return }
@@ -76,6 +85,8 @@ import SwiftUI
         guard fresh.isActive || wasActive else { return }
         veilRevision += 1
         show.purge()
+        // Auch ein vorbereiteter Film darf die Person nicht mehr zeigen.
+        away.check(); renewAway()
         await refreshDiscover()
     }
 
@@ -127,10 +138,33 @@ import SwiftUI
     func becameActive() {
         access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         show.captions.gemma.finishPending()
+        if resumesAfterAway { resumesAfterAway = false; away.stop(); if show.isActive, show.isPaused { show.togglePause() } }
+        renewAway()
         Task { await begin(); index.resumeIfNeeded(); people.refreshPresence() }
     }
 
+    private var resumesAfterAway = false
+
+    private var awayShow: (id: String, title: String, assets: [PHAsset])?
+    private var awayFor: String?
+
+    /// Bereitet nebenher einen Film vor, der übernimmt, wenn man die App während der Show verlässt.
+    private func renewAway() {
+        guard let s = awayShow, tv != nil, show.isActive, show.settings.keepPlaying, away.state != .playing else { return }
+        if awayFor == s.id, away.isReady || away.isPreparing { return }
+        awayTask?.cancel()
+        awayTask = Task {
+            // Erst die Show in Ruhe anlaufen lassen.
+            try? await Task.sleep(for: .seconds(25))
+            guard !Task.isCancelled, show.isActive, tv != nil, !ShowEngine.isLight, away.state != .playing else { return }
+            awayFor = s.id
+            away.prepare(s.assets, title: s.title, insights: index.insights, minutes: 5, volume: show.settings.music == .off ? 0 : show.settings.volume, gentle: true)
+        }
+    }
+
     func enteredBackground() {
+        awayTask?.cancel(); away.interrupt()
+        if tv != nil, show.isActive, !show.isPaused, show.settings.keepPlaying, away.isReady, awayFor == awayShow?.id, away.state != .playing { away.play(); if away.state == .playing { show.togglePause(); resumesAfterAway = true } }
         show.captions.cancel()
         Task { await show.sessions.save(); await show.captions.gemma.unload() }
         if index.isWorking { BackgroundWork.shared.scheduleNight() }
@@ -164,7 +198,11 @@ import SwiftUI
         if !title.isEmpty { session.title = title }
         if fresh || session.fraction >= 1 { session.restart() }
         let cover = found.assets.filter { $0.mediaType == .image }.max { (index.insights[$0.localIdentifier]?.score ?? 0) < (index.insights[$1.localIdentifier]?.score ?? 0) }
+        away.stop()
         show.start(found.assets, clips: found.clips, session: session, cover: cover)
+        // Ein Film gehört immer zu genau einer Show.
+        if awayShow?.id != "\(source)" { away.discard() }
+        awayShow = ("\(source)", session.title, found.assets); renewAway()
     }
 
     /// Alles, was zu einer Quelle gehört, älteste zuerst.
@@ -183,6 +221,10 @@ import SwiftUI
         case .search(let text):
             let r = await find(text)
             found.assets = r.assets; found.clips = r.clips
+        case .wish(let id):
+            guard let w = search.wish(id) else { break }
+            let r = await find(w.text, wish: w)
+            found.assets = r.assets; found.clips = r.clips
         case .album(let id): found.assets = await PhotoLibrary.album(id)
         case .picked(let ids): found.assets = await PhotoLibrary.assets(ids: ids)
         default:
@@ -197,8 +239,8 @@ import SwiftUI
         return found
     }
 
-    func find(_ text: String) async -> SearchService.Result {
-        var r = await search.find(text, people: people, places: discover.places.filter { !$0.title.isEmpty }.compactMap { p in if case .place(let id) = p.source { (id, p.title) } else { nil } }, insights: index.insights, clips: index.clips)
+    func find(_ text: String, wish: Wish? = nil, checks: Bool = false) async -> SearchService.Result {
+        var r = await search.find(text, people: people, places: discover.places.filter { !$0.title.isEmpty }.compactMap { p in if case .place(let id) = p.source { (id, p.title) } else { nil } }, insights: index.insights, clips: index.clips, wish: wish, checks: checks)
         if !people.hidden.isEmpty { veil = await people.veil(); r.assets = r.assets.filter(allows) }
         return r
     }

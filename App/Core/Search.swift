@@ -14,17 +14,22 @@ struct SearchFilter: Equatable {
     var places: Set<String> = []
     var people: [String] = []
     var without: [String] = []
-    var onlyVideos = false, onlyFavorites = false, wantsFaces: Bool?
+    var onlyVideos = false, onlyLive = false, onlyFavorites = false, wantsFaces: Bool?
     var terms: [Term] = []
     var unknown: [String] = []
+    /// Was auf dem Bild zu sehen sein soll, in den Worten des Menschen.
+    var scene = ""
+    /// „mit mir“, aber die App weiß noch nicht, wer das ist.
+    var needsMe = false
 
     var isEmpty: Bool { terms.isEmpty }
 
-    struct Facts { var date: Date?; var cell: String?; var isFavorite = false; var isVideo = false; var tags: [String] = []; var faces: Int? }
+    struct Facts { var date: Date?; var cell: String?; var isFavorite = false; var isVideo = false; var isLive = false; var tags: [String] = []; var faces: Int? }
 
     /// Personen werden getrennt geprüft, weil sie aus Apple Fotos stammen können.
     func matches(_ f: Facts, calendar: Calendar = .current) -> Bool {
         if onlyVideos, !f.isVideo { return false }
+        if onlyLive, !f.isLive { return false }
         if onlyFavorites, !f.isFavorite { return false }
         if let w = wantsFaces, let n = f.faces { if w != (n > 0) { return false } } else if wantsFaces == true { return false }
         if !places.isEmpty { guard let c = f.cell, places.contains(c) else { return false } }
@@ -70,7 +75,11 @@ enum SearchParser {
         return nil
     }
 
-    static func parse(_ text: String, people: [(id: String, name: String)], places: [(id: String, name: String)], now: Date = .now) -> SearchFilter {
+    /// Bindewörter bleiben stehen, wenn sie zwischen Inhalten stehen: „Kind auf dem Fahrrad“.
+    private static let glue: Set<String> = ["mit", "und", "in", "im", "am", "an", "auf", "aus", "der", "die", "das", "den", "dem", "ein", "eine", "einen", "einem", "einer", "bei", "beim", "vor", "neben", "unter", "uber", "zu"]
+    private static let chatter: Set<String> = ["schon", "schone", "schoner", "schonen", "schones", "schonsten", "schonste", "moment", "momenten", "erinnerung", "erinnerungen", "augenblicke", "von", "vom", "wie", "wenn", "gemeinsam", "zusammen", "bitte", "suche", "such", "finde", "find", "mach", "mache", "erstelle", "show", "diashow", "bilder", "meiner", "meinen", "meinem", "unseren", "unserer", "oder", "so", "etwas"]
+
+    static func parse(_ text: String, people: [(id: String, name: String)], places: [(id: String, name: String)], me: (id: String, name: String)? = nil, now: Date = .now) -> SearchFilter {
         var f = SearchFilter()
         let year = Calendar.current.component(.year, from: now)
         var rest = " " + plain(text).replacingOccurrences(of: "[^a-z0-9 -]", with: " ", options: .regularExpression) + " "
@@ -84,6 +93,10 @@ enum SearchParser {
             let name = plain(p.name), first = name.split(separator: " ").first.map(String.init) ?? name
             if take("ohne " + name) || (first.count > 2 && take("ohne " + first)) { f.without.append(p.id); add("Ohne " + p.name, "eye.slash.fill"); continue }
             if take(name) || take(name + "s") || name.split(separator: " ").first.map({ $0.count > 2 && take(String($0)) }) == true { f.people.append(p.id); add(p.name, "person.fill") }
+        }
+        for lead in ["zeig mir", "zeige mir", "such mir", "suche mir", "mach mir", "mache mir", "finde mir", "ich will", "ich mochte", "ich suche"] { _ = take(lead) }
+        if ["mich", "mir", "ich", "selfie", "selfies"].filter({ take($0) }).isEmpty == false {
+            if let me { if !f.people.contains(me.id) { f.people.append(me.id); add(me.name, "person.fill") } } else { f.needsMe = true }
         }
         // „Barcelona, Spanien“ wird über Stadt und Land gefunden.
         var hits: [String: Set<String>] = [:], shown: [String: String] = [:]
@@ -107,6 +120,7 @@ enum SearchParser {
         if take("silvester") || take("neujahr") { f.days.formUnion([1231, 101]); add("Silvester", "fireworks") }
         if take("heute") { let c = Calendar.current.dateComponents([.month, .day], from: now); f.days.insert(c.month! * 100 + c.day!); add("An diesem Tag", "calendar.badge.clock") }
 
+        var content: Set<String> = []
         for word in rest.split(separator: " ").map(String.init) {
             if let y = Int(word), (1900...year).contains(y) { f.years.insert(y); add(word, "calendar"); continue }
             if let i = months.firstIndex(of: word) { f.months.insert(i + 1); add(["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"][i], "calendar"); continue }
@@ -115,6 +129,7 @@ enum SearchParser {
             if word.hasPrefix("wochenende") { f.weekdays = [1, 7]; add("Wochenende", "calendar"); continue }
             switch word {
             case "video", "videos", "film", "filme": f.onlyVideos = true; add("Videos", "video.fill"); continue
+            case "live", "livefoto", "livefotos", "live-foto", "live-fotos", "livebilder", "live-bilder": f.onlyLive = true; add("Live-Fotos", "livephoto"); continue
             case "favorit", "favoriten", "lieblingsbilder": f.onlyFavorites = true; add("Favoriten", "heart.fill"); continue
             case "nacht", "nachts": f.hours = [22, 23, 0, 1, 2, 3, 4]; add("Nachts", "moon.fill"); continue
             case "abend", "abends": f.hours = [18, 19, 20, 21, 22]; add("Abends", "sunset.fill"); continue
@@ -123,8 +138,17 @@ enum SearchParser {
             case "landschaft", "landschaften": f.wantsFaces = false; f.labels.append(["outdoor", "land", "sky", "mountain", "beach", "forest"]); add("Landschaft", "mountain.2.fill"); continue
             default: break
             }
-            if filler.contains(word) || word.count < 2 { continue }
+            if filler.contains(word) || chatter.contains(word) || word.count < 2 { continue }
+            content.insert(word)
             if let l = labels(for: word) { f.labels.append(Set(l)); add(word.capitalized, "sparkle.magnifyingglass") } else { f.unknown.append(word) }
+        }
+        // Die Beschreibung im Original, ohne Namen, Orte, Zeiten und Füllwörter am Rand.
+        let words = text.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-")).inverted).filter { !$0.isEmpty }
+        let kept = words.filter { let p = plain($0); return content.contains(p) || glue.contains(p) }
+        if let a = kept.firstIndex(where: { content.contains(plain($0)) }), let b = kept.lastIndex(where: { content.contains(plain($0)) }) {
+            var out: [String] = []
+            for w in kept[a...b] { if glue.contains(plain(w)), let l = out.last, glue.contains(plain(l)), plain(l) == plain(w) { continue }; out.append(w) }
+            f.scene = out.joined(separator: " ")
         }
         return f
     }

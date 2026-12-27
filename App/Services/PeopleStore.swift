@@ -28,6 +28,42 @@ import SwiftUI
     /// Wird aufgerufen, wenn neue Fotos zugeordnet wurden (die laufende Show wächst mit).
     @ObservationIgnored var onGrowth: (() -> Void)?
 
+    /// Von Hand zugeordnet, wenn die Erkennung jemanden übersehen hat: Bild → Personen.
+    private(set) var tagged: [String: Set<String>] = UserDefaults.standard.data(forKey: "zugeordnet").flatMap { try? JSONDecoder().decode([String: Set<String>].self, from: $0) } ?? [:]
+    /// „Das bin ich“, damit „mit mir“ verstanden wird.
+    var me: String? = UserDefaults.standard.string(forKey: "ich") { didSet { UserDefaults.standard.set(me, forKey: "ich"); if let me, profiles[me] == nil, clusters[me] != nil { profiles[me] = Profile(anchors: anchors(me)); saveProfiles() } } }
+
+    func tag(_ asset: String, as person: Person, _ on: Bool = true) {
+        if on { tagged[asset, default: []].insert(person.id) } else { tagged[asset]?.remove(person.id); if tagged[asset]?.isEmpty == true { tagged[asset] = nil } }
+        UserDefaults.standard.set(try? JSONEncoder().encode(tagged), forKey: "zugeordnet")
+        changedVeil()
+    }
+
+    struct Face: Identifiable { let id: Int; let box: CGRect; var person: Person? }
+
+    /// Alle Gesichter eines Bildes und wem sie gehören. `boxes` hat den Ursprung oben links.
+    func faces(in asset: PHAsset, boxes: [CGRect]) async -> [Face] {
+        var known: [(String, CGRect)] = []
+        if usesApplePeople {
+            known = await Task.detached { SMPeopleBridge.faces(in: asset).compactMap { d in
+                guard let id = d["id"] as? String, let x = d["x"] as? Double, let y = d["y"] as? Double, let s = d["size"] as? Double, s > 0 else { return nil }
+                return (id, CGRect(x: x - s / 2, y: y - s / 2, width: s, height: s))
+            } }.value
+        } else { for id in present[asset.localIdentifier] ?? [] { for f in clusters[id]?.faces ?? [] where f.asset == asset.localIdentifier { known.append((id, f.box)) } } }
+        func near(_ a: CGRect, _ b: CGRect) -> CGFloat { [b, b.flipped].map { let i = a.intersection($0); return i.isNull ? 0 : i.width * i.height / max(0.0001, min(a.width * a.height, $0.width * $0.height)) }.max()! }
+        var out = boxes.enumerated().map { i, b in Face(id: i, box: b) }, taken: Set<Int> = []
+        for (id, box) in known {
+            guard let p = person(id) else { continue }
+            if let i = out.indices.filter({ !taken.contains($0) }).max(by: { near(out[$0].box, box) < near(out[$1].box, box) }), near(out[i].box, box) > 0.25 { out[i].person = p; taken.insert(i) }
+        }
+        return out
+    }
+
+    /// Auch seltene Gesichter, die noch nicht in der Übersicht stehen.
+    func person(_ id: String) -> Person? {
+        persons.first { $0.id == id } ?? clusters[id].map { c in Person(id: id, name: profiles[id]?.name, count: Set(c.faces.map(\.asset)).count, keyAsset: nil, keyFace: c.faces.first?.box ?? .zero) }
+    }
+
     func isHidden(_ p: Person) -> Bool { hidden[p.id] != nil || p.name.map { n in hidden.values.contains { !$0.isEmpty && $0.lowercased() == n.lowercased() } } ?? false }
     var hiddenPersons: [Person] { persons.filter(isHidden) }
     var visiblePersons: [Person] { persons.filter { !isHidden($0) } }
@@ -50,8 +86,9 @@ import SwiftUI
 
     /// Wer auf welchem Bild erkannt wurde.
     func presence() async -> [String: Set<String>] {
-        guard usesApplePeople else { return present }
-        if let applePresent { return applePresent }
+        func whole(_ m: [String: Set<String>]) -> [String: Set<String>] { tagged.isEmpty ? m : m.merging(tagged) { $0.union($1) } }
+        guard usesApplePeople else { return whole(present) }
+        if let applePresent { return whole(applePresent) }
         let ids = Set(persons.map(\.id)).union(hidden.keys)
         let map = await Task.detached {
             var out: [String: Set<String>] = [:]
@@ -59,7 +96,7 @@ import SwiftUI
             return out
         }.value
         applePresent = map
-        return map
+        return whole(map)
     }
 
     /// Neue Fotos könnten inzwischen zugeordnet worden sein.
@@ -80,6 +117,7 @@ import SwiftUI
     func persons(on assets: [PHAsset]) async -> [Person] {
         var ids: Set<String> = []
         if usesApplePeople { ids = await Task.detached { Set(assets.flatMap { SMPeopleBridge.personIdentifiers(in: $0) }) }.value } else { for a in assets { ids.formUnion(present[a.localIdentifier] ?? []) } }
+        for a in assets { ids.formUnion(tagged[a.localIdentifier] ?? []) }
         return persons.filter { ids.contains($0.id) }
     }
 
@@ -176,7 +214,7 @@ import SwiftUI
 
     private func rememberAnchors() {
         guard !clusters.isEmpty else { return }
-        for id in selection.union(hidden.keys) where clusters[id] != nil && profiles[id] == nil { profiles[id] = Profile(anchors: anchors(id)) }
+        for id in selection.union(hidden.keys).union([me].compactMap { $0 }) where clusters[id] != nil && profiles[id] == nil { profiles[id] = Profile(anchors: anchors(id)) }
         saveProfiles()
     }
 

@@ -58,6 +58,7 @@ struct NowPlayingPill: View {
 struct TodayView: View {
     @Environment(AppModel.self) private var model
     @State private var showAirPlay = false
+    @State private var showWish = false
     @Namespace private var space
     @State private var path = NavigationPath()
 
@@ -67,8 +68,11 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 36) {
                     hero
                     if model.access == .limited { limitedHint }
+                    wishCard
                     if !model.show.sessions.sessions.isEmpty { continueRow }
+                    if !model.search.wishes.isEmpty { wishRow }
                     programs
+                    mediaRow
                     peopleRow
                     let trips = model.discover.trips.filter { !$0.title.isEmpty }
                     if !trips.isEmpty { trip(trips) }
@@ -87,6 +91,7 @@ struct TodayView: View {
             .navigationDestination(for: String.self) { _ in NumbersView() }
             #if DEBUG
             .task {
+                if ProcessInfo.processInfo.arguments.contains("-wunsch") { try? await Task.sleep(for: .seconds(2)); showWish = true }
                 if ProcessInfo.processInfo.arguments.contains("-sammlung") { try? await Task.sleep(for: .seconds(2)); path.append(Showcase(source: .all, title: "Alle Momente")) }
                 if ProcessInfo.processInfo.arguments.contains("-zahlen") { try? await Task.sleep(for: .seconds(4)); path.append("zahlen") }
             }
@@ -97,6 +102,7 @@ struct TodayView: View {
                 }
             }
         }
+        .sheet(isPresented: $showWish) { WishView() }
         .sheet(isPresented: $showAirPlay) { AirPlayView().presentationDetents([.medium, .large]) }
     }
 
@@ -132,6 +138,42 @@ struct TodayView: View {
 
     private var greeting: String {
         switch Calendar.current.component(.hour, from: .now) { case 5..<11: "Guten Morgen"; case 11..<17: "Schön, dass du da bist"; case 17..<23: "Guten Abend"; default: "Gute Nacht" }
+    }
+
+    private var wishCard: some View {
+        Button { showWish = true } label: {
+            HStack(spacing: 16) {
+                Image(systemName: "sparkles").font(.title2).foregroundStyle(.black).frame(width: 48, height: 48).background(Theme.gold, in: .circle).symbolEffect(.breathe)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Beschreib deinen Moment").font(.system(.headline, design: .serif))
+                    Text("„Ich und mein Roller im Sommer“").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(16).contentShape(.rect)
+        }
+        .buttonStyle(PressStyle()).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28)).padding(.horizontal, 20)
+    }
+
+    private var wishRow: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle("Deine Momente", "Von dir beschrieben. Neue Bilder kommen von selbst dazu.")
+            ScrollView(.horizontal) { LazyHStack(spacing: 14) { ForEach(model.search.wishes) { WishCard(wish: $0, space: space) } }.padding(.horizontal, 20) }.scrollIndicators(.hidden)
+        }
+    }
+
+    /// Eigene Shows nur mit bewegten Bildern.
+    private var mediaRow: some View {
+        HStack(spacing: 12) {
+            ForEach(["Live-Fotos", "Videos"], id: \.self) { title in
+                NavigationLink(value: Showcase(source: .search(title), title: title, origin: "bewegt")) {
+                    Label(title, systemImage: title == "Videos" ? "video.fill" : "livephoto").font(.system(.headline, design: .serif)).frame(maxWidth: .infinity).frame(height: 58).contentShape(.rect)
+                }
+                .buttonStyle(PressStyle()).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+            }
+        }
+        .padding(.horizontal, 20)
     }
 
     private var limitedHint: some View {
@@ -253,6 +295,21 @@ struct CollectionLink: View {
     }
 }
 
+private struct WishCard: View {
+    let wish: Wish
+    let space: Namespace.ID
+    @Environment(AppModel.self) private var model
+    @State private var assets: [PHAsset] = []
+    var body: some View {
+        let target = Showcase(source: .wish(wish.id), title: wish.title, origin: "wunsch")
+        NavigationLink(value: target) { CoverCard(title: wish.title, detail: "\(assets.count.formatted()) Bilder", symbol: "sparkles", asset: assets.max { score($0) < score($1) }, width: 220, height: 214) }
+            .buttonStyle(PressStyle()).matchedTransitionSource(id: target, in: space)
+            .contextMenu { Button("Abspielen", systemImage: "play") { model.open(.wish(wish.id), title: wish.title) }; Button("Löschen", systemImage: "trash", role: .destructive) { withAnimation { model.search.remove(wish) } } }
+            .task(id: "\(model.veilRevision)-\(model.index.revision)-\(wish.liked.count)-\(wish.disliked.count)") { assets = await model.assets(of: .wish(wish.id)).assets }
+    }
+    private func score(_ a: PHAsset) -> Float { model.index.insights[a.localIdentifier]?.score ?? 0 }
+}
+
 private struct SessionCard: View {
     let session: ShowSession
     @Environment(AppModel.self) private var model
@@ -285,6 +342,7 @@ struct PeopleView: View {
                                 .onTapGesture { withAnimation(.bouncy) { if store.selection.contains(person.id) { store.selection.remove(person.id) } else { store.selection.insert(person.id) } } }
                                 .contextMenu {
                                     Button("Name ändern", systemImage: "pencil") { newName = person.name ?? ""; renaming = person }
+                                    Button(store.me == person.id ? "Das bin doch nicht ich" : "Das bin ich", systemImage: "person.crop.circle.badge.checkmark") { store.me = store.me == person.id ? nil : person.id }
                                     Button("Nie zeigen", systemImage: "eye.slash", role: .destructive) { withAnimation { store.setHidden(person, true) } }
                                     Button("Sofort abspielen", systemImage: "play") { Task { await model.play(.people([person.id], together: false), title: person.name ?? "Ein Lieblingsmensch") } }
                                 }
@@ -570,7 +628,7 @@ struct AirPlayView: View {
                     step(1, "Öffne das Kontrollzentrum: vom rechten oberen Rand nach unten wischen.")
                     step(2, "Tippe auf „Bildschirmsynchronisierung“ und wähle Apple TV oder deinen AirPlay-Fernseher.")
                     step(3, "Kehre hierher zurück. Der Fernseher zeigt die Show randlos im Querformat, nicht dein iPhone-Display.")
-                    Text("Lass die App während der Show geöffnet. Mit dem Mond-Knopf wird das iPhone-Display dunkel, während der Fernseher weiterläuft. Ein USB-C-auf-HDMI-Kabel geht ebenfalls.")
+                    Text("Solange du die App geöffnet lässt, ist die Show am schönsten. Verlässt du sie, übernimmt nach kurzer Vorbereitung ein fertiger Film. Mit dem Mond-Knopf wird das iPhone-Display dunkel, während der Fernseher weiterläuft. Ein USB-C-auf-HDMI-Kabel geht ebenfalls.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }

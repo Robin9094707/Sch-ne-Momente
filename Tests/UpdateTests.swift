@@ -208,4 +208,61 @@ final class UpdateTests: XCTestCase {
         let n = ShowSettings.decode(try! JSONEncoder().encode(s)); XCTAssertTrue(n.styles.contains(.slices)); XCTAssertTrue(n.specials.contains(.years))
         s.version = 4; XCTAssertFalse(ShowSettings.decode(try! JSONEncoder().encode(s)).styles.contains(.slices))
     }
+
+    func testFacesAreNeverCut() {
+        var r = SeededRandom(11)
+        func n(_ a: CGFloat, _ b: CGFloat) -> CGFloat { CGFloat.random(in: a...b, using: &r) }
+        for _ in 0..<3000 {
+            let aspect = n(0.45, 2.2), cell = CGSize(width: n(100, 1900), height: n(100, 1100))
+            let faces = (0..<Int.random(in: 1...5, using: &r)).map { _ in let h = n(0.05, 0.4), w = min(0.5, h * 0.8 / aspect); return CGRect(x: n(0, 1 - w), y: n(0, 1 - h), width: w, height: h) }
+            let all = faces.dropFirst().reduce(faces[0]) { $0.union($1) }, (f, zoom) = LayoutEngine.frame(aspect: aspect, cell: cell, focus: all, faces: faces)
+            let window = CGRect(origin: .zero, size: cell), c = CGPoint(x: f.minX + all.midX * f.width, y: f.minY + all.midY * f.height)
+            XCTAssertEqual(f.width / f.height, aspect, accuracy: 0.01)
+            for z in [1, min(zoom, 1.15)] { for b in faces {
+                let p = CGRect(x: c.x + (f.minX + b.minX * f.width - c.x) * z, y: c.y + (f.minY + b.minY * f.height - c.y) * z, width: b.width * f.width * z, height: b.height * f.height * z)
+                let seen = p.intersection(window), part = seen.isNull ? 0 : seen.width * seen.height / (p.width * p.height)
+                XCTAssertTrue(part > 0.98 || part < 0.05 || z > 1 && part < 0.2, "Gesicht zu \(Int(part * 100)) % sichtbar, Zoom \(z)")
+            } }
+        }
+        XCTAssertEqual(LayoutEngine.frame(aspect: 1.5, cell: CGSize(width: 300, height: 200), focus: nil, faces: []).rect.width, 300, accuracy: 1)
+    }
+
+    func testWordPiecesMatchTraining() throws {
+        let raw = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "clip-woerter", withExtension: "txt")), encoding: .utf8), p = WordPieces(words: raw.components(separatedBy: "\n"))
+        XCTAssertEqual(p.encode("Motorroller"), [2, 7271, 26633, 297, 3])
+        XCTAssertEqual(p.encode("ein Foto von Mädchen am Strand, Größe"), [2, 445, 33645, 334, 21215, 525, 17984, 17, 22212, 3])
+        XCTAssertEqual(p.encode("Straßenbahn-Haltestelle"), [2, 30596, 6767, 18, 8877, 23123, 3313, 3])
+    }
+
+    func testPicturesMatchGermanWords() async throws {
+        func art(_ draw: @escaping (CGContext) -> Void) -> CGImage { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return UIGraphicsImageRenderer(size: CGSize(width: 640, height: 480), format: f).image { UIColor.white.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 640, height: 480)); draw($0.cgContext) }.cgImage! }
+        let circle = art { $0.setFillColor(UIColor(red: 0.86, green: 0.08, blue: 0.08, alpha: 1).cgColor); $0.fillEllipse(in: CGRect(x: 170, y: 90, width: 300, height: 300)) }
+        let meadow = art { $0.setFillColor(UIColor(red: 0.35, green: 0.63, blue: 0.94, alpha: 1).cgColor); $0.fill(CGRect(x: 0, y: 0, width: 640, height: 240)); $0.setFillColor(UIColor(red: 0.16, green: 0.59, blue: 0.16, alpha: 1).cgColor); $0.fill(CGRect(x: 0, y: 240, width: 640, height: 240)) }
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), store = VectorStore(url: url)
+        for (id, image) in [("kreis", circle), ("video#1", meadow)] { let v = await MeaningModel.shared.vector(image, orientation: .up); store.append([(id, try XCTUnwrap(v))]) }
+        let again = VectorStore(url: url)
+        XCTAssertEqual(again.ids, ["kreis", "video#1"])
+        for (words, wanted) in [("ein roter Kreis", "kreis"), ("grüne Wiese unter blauem Himmel", "video")] {
+            let q = await MeaningModel.shared.query(words), s = again.scores(try XCTUnwrap(q))
+            XCTAssertEqual(s.max { $0.value < $1.value }?.key, wanted, "\(words): \(s)")
+        }
+    }
+
+    func testDescriptionsAreUnderstood() {
+        let me = (id: "ich", name: "Alex"), people = [(id: "ich", name: "Alex"), (id: "b", name: "Bea")]
+        let a = SearchParser.parse("Schöne Momente mit mir und meinem Roller", people: people, places: [], me: me)
+        XCTAssertEqual(a.people, ["ich"]); XCTAssertEqual(a.scene, "Roller"); XCTAssertFalse(a.needsMe)
+        XCTAssertTrue(SearchParser.parse("ich am Strand", people: [], places: []).needsMe)
+        let b = SearchParser.parse("Zeig mir Bea auf dem Fahrrad im Sommer 2021", people: people, places: [], me: me, now: Date(timeIntervalSince1970: 1_790_000_000))
+        XCTAssertEqual(b.people, ["b"]); XCTAssertEqual(b.scene, "Fahrrad"); XCTAssertEqual(b.years, [2021]); XCTAssertEqual(b.months, [6, 7, 8])
+        XCTAssertEqual(SearchParser.parse("Kind auf dem Fahrrad", people: [], places: []).scene, "Kind auf dem Fahrrad")
+        XCTAssertTrue(SearchParser.parse("Live-Fotos", people: [], places: []).onlyLive)
+    }
+
+    func testOnlyClearMatchesCount() {
+        let r = Meaning.sort(["a": 0.109, "b": 0.094, "c": 0.059, "d": 0.03, "e": 0.01])
+        XCTAssertEqual(r.sure, ["a", "b", "c"]); XCTAssertTrue(r.maybe.isEmpty)
+        XCTAssertTrue(Meaning.sort(["a": 0.02]).sure.isEmpty)
+        XCTAssertEqual(Meaning.sort(["a": 0.04]).maybe, ["a"])
+    }
 }

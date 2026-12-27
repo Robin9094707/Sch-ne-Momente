@@ -18,7 +18,7 @@ struct AssetImage: View {
         .clipped()
         .task(id: asset?.localIdentifier) {
             guard let asset, item?.id != asset.localIdentifier, let r = await ImageLoader.shared.load(asset, maxPixel: pixel) else { return }
-            withAnimation(.smooth(duration: 0.5)) { item = SlideItem(asset: asset, image: r.image, focus: model.index.insights[asset.localIdentifier]?.focus) }
+            withAnimation(.smooth(duration: 0.5)) { item = SlideItem(asset: asset, image: r.image, focus: model.index.insights[asset.localIdentifier]?.focus, faces: model.index.insights[asset.localIdentifier]?.boxes ?? []) }
         }
     }
 }

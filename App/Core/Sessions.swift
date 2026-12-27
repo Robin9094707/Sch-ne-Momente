@@ -44,6 +44,7 @@ struct ShowSession: Codable, Identifiable, Equatable {
 
     func remove(_ id: String) { sessions.removeAll { $0.id == id }; Task { await save() } }
     func block(_ ids: [String]) { blocked.formUnion(ids); Task { await save() } }
+    func unblock(_ ids: [String]) { blocked.subtract(ids); Task { await save() } }
     func unblockAll() { blocked = []; Task { await save() } }
 
     func save() async {

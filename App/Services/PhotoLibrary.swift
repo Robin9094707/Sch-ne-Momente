@@ -186,6 +186,7 @@ enum PhotoAnalyzer {
         let handler = VNImageRequestHandler(cgImage: cg, orientation: CGImagePropertyOrientation(image.imageOrientation))
         let faces = faceBoxes(handler)
         out.faces = faces.count
+        out.boxes = faces
         if let first = faces.first {
             // Kleine Gesichter im Hintergrund ignorieren, Haar und Kinn mitnehmen.
             let limit = first.width * first.height * 0.15
@@ -201,8 +202,13 @@ enum PhotoAnalyzer {
         if let r = aesthetics.results?.first { out.score = r.overallScore; out.isDocument = r.isUtility }
         let labels = VNClassifyImageRequest()
         try? handler.perform([labels])
-        out.tags = (labels.results ?? []).filter { $0.confidence > 0.4 }.prefix(10).map(\.identifier)
+        out.tags = (labels.results ?? []).filter { $0.confidence > 0.35 }.prefix(16).map(\.identifier)
         return out
+    }
+
+    /// Nur die Gesichter, für Bilder aus einer älteren Analyse.
+    static func faces(_ image: UIImage) async -> [CGRect] {
+        await VisionQueue.show.run(timeout: 3, fallback: []) { image.cgImage.map { faceBoxes(VNImageRequestHandler(cgImage: $0, orientation: CGImagePropertyOrientation(image.imageOrientation))) } ?? [] }
     }
 
     /// Stellt Menschen oder das Hauptmotiv frei – Grundlage für den Tiefeneffekt.
@@ -231,6 +237,9 @@ enum PhotoAnalyzer {
             case .noir: input.applyingFilter("CIPhotoEffectNoir")
             case .matte: input.applyingFilter("CIPhotoEffectFade")
             case .glow: input.clampedToExtent().applyingFilter("CIBloom", parameters: ["inputRadius": edge / 110, "inputIntensity": 0.55])
+            case .sepia: input.applyingFilter("CISepiaTone", parameters: ["inputIntensity": 0.7]).applyingFilter("CIVignette", parameters: ["inputIntensity": 0.9, "inputRadius": 1.8])
+            case .cinema: input.applyingFilter("CITemperatureAndTint", parameters: ["inputNeutral": CIVector(x: 6500, y: 0), "inputTargetNeutral": CIVector(x: 7300, y: -6)]).applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.1, kCIInputSaturationKey: 0.88]).applyingFilter("CIVignette", parameters: ["inputIntensity": 0.8, "inputRadius": 2])
+            case .dream: input.clampedToExtent().applyingFilter("CIBloom", parameters: ["inputRadius": edge / 60, "inputIntensity": 0.7]).applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.85, kCIInputBrightnessKey: 0.02])
             case .vivid: input.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.6]).applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.05])
             }
             return context.createCGImage(result, from: input.extent).map { UIImage(cgImage: $0) } ?? image

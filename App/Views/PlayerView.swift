@@ -34,11 +34,13 @@ private struct MoreMenu: View {
     @Environment(AppModel.self) private var model
     let show: ShowEngine
     var onScreen: [Person] = []
+    @Binding var showFaces: Bool
     let flash: (String) -> Void
     var body: some View {
         Button("Collage sichern", systemImage: "square.and.arrow.down") { Task { flash(await PlayerActions.save(show)) } }
         Button("Zu den Favoriten", systemImage: "heart") { Task { flash(await PlayerActions.favorite(show)) } }
         Button("Nicht mehr zeigen", systemImage: "eye.slash") { show.hideCurrent(); flash("Diese Bilder kommen nicht wieder") }
+        Button("Gesicht ausblenden oder zurückholen", systemImage: "person.crop.circle.badge.questionmark") { showFaces = true }
         if !onScreen.isEmpty {
             Menu("Person nie zeigen", systemImage: "person.slash.fill") {
                 ForEach(onScreen) { p in Button(p.name ?? "Unbenannt, auf \(p.count.formatted()) Bildern", role: .destructive) { model.people.setHidden(p, true); flash("\(p.name ?? "Diese Person") wird nicht mehr gezeigt") } }
@@ -63,6 +65,21 @@ struct ProgramMenu: View {
             ForEach(Program.allCases) { Label($0.title, systemImage: $0.symbol).tag(Program?.some($0)) }
         } label: { Label("Stimmung des Abends", systemImage: "theatermasks") }
         .pickerStyle(.menu)
+    }
+}
+
+/// Hält die Show an, solange man Gesichter prüft, und beginnt mit dem Bild, das gerade zu sehen ist.
+private struct FaceSheet: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var isOn: Bool
+    @State private var wasRunning = false
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isOn) {
+                let show = model.show
+                if isOn { wasRunning = !show.isPaused; if wasRunning { show.togglePause() } } else if wasRunning, show.isPaused { show.togglePause() }
+            }
+            .sheet(isPresented: $isOn) { FaceView(assets: model.show.lately) }
     }
 }
 
@@ -100,6 +117,7 @@ private struct DevicePlayer: View {
     @State private var showSettings = false
     @State private var toast: String?
     @State private var onScreen: [Person] = []
+    @State private var showFaces = false
     private var show: ShowEngine { model.show }
 
     var body: some View {
@@ -125,6 +143,7 @@ private struct DevicePlayer: View {
         .statusBarHidden(!controls)
         .persistentSystemOverlays(controls ? .automatic : .hidden)
         .sheet(isPresented: $showSettings) { SettingsView(isSheet: true) }
+        .modifier(FaceSheet(isOn: $showFaces))
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true; scheduleHide() }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
@@ -148,7 +167,8 @@ private struct DevicePlayer: View {
                     RoundButton(symbol: "backward.fill", label: "Vorherige Folie") { show.previous(); scheduleHide() }
                     RoundButton(symbol: show.isPaused ? "play.fill" : "pause.fill", label: show.isPaused ? "Weiter" : "Pause", big: true) { show.togglePause(); scheduleHide() }
                     RoundButton(symbol: "forward.fill", label: "Nächste Folie") { show.next(); scheduleHide() }
-                    Menu { MoreMenu(show: show, onScreen: onScreen, flash: flash) } label: { Image(systemName: "ellipsis").font(.body).frame(width: 28, height: 32) }
+                    RoundButton(symbol: "person.crop.circle.badge.questionmark", label: "Wer ist hier zu sehen?") { showFaces = true }
+                    Menu { MoreMenu(show: show, onScreen: onScreen, showFaces: $showFaces, flash: flash) } label: { Image(systemName: "ellipsis").font(.body).frame(width: 28, height: 32) }
                         .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Mehr")
                 }
             }
@@ -199,6 +219,7 @@ struct RemoteView: View {
     @State private var toast: String?
     @State private var base = ShowEngine.Lens()
     @State private var onScreen: [Person] = []
+    @State private var showFaces = false
     private var show: ShowEngine { model.show }
 
     var body: some View {
@@ -229,6 +250,7 @@ struct RemoteView: View {
         }
         .statusBarHidden(isDimmed).persistentSystemOverlays(isDimmed ? .hidden : .automatic)
         .sheet(isPresented: $showSettings) { SettingsView(isSheet: true) }
+        .modifier(FaceSheet(isOn: $showFaces))
         .task(id: show.current?.id) { onScreen = await model.people.persons(on: show.current?.items.map(\.asset) ?? []) }
         .sheet(isPresented: $showSearch) { SearchView(isSheet: true) }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
@@ -245,6 +267,7 @@ struct RemoteView: View {
                 Label("Läuft auf dem Fernseher", systemImage: "airplay.video").font(.caption).foregroundStyle(Theme.gold)
             }
             Spacer()
+            RoundButton(symbol: "person.crop.circle.badge.questionmark", label: "Wer ist hier zu sehen?") { showFaces = true }
             RoundButton(symbol: "xmark", label: "Show beenden") { show.stop(); show.dismissProblem() }
         }
     }
@@ -324,7 +347,7 @@ struct RemoteView: View {
                 RoundButton(symbol: "backward.fill", label: "Vorherige Folie") { show.previous() }
                 RoundButton(symbol: show.isPaused ? "play.fill" : "pause.fill", label: show.isPaused ? "Weiter" : "Pause", big: true) { show.togglePause() }
                 RoundButton(symbol: "forward.fill", label: "Nächste Folie") { show.next() }
-                Menu { MoreMenu(show: show, onScreen: onScreen, flash: flash) } label: { Image(systemName: "ellipsis").frame(width: 28, height: 32) }.buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Mehr")
+                Menu { MoreMenu(show: show, onScreen: onScreen, showFaces: $showFaces, flash: flash) } label: { Image(systemName: "ellipsis").frame(width: 28, height: 32) }.buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Mehr")
             }
         }
     }
@@ -377,6 +400,7 @@ struct RemoteView: View {
                 if show.settings.music != .off, show.settings.music != .external {
                     Label { Slider(value: $show.settings.volume, in: 0.05...1) { Text("Lautstärke") } } icon: { Image(systemName: "speaker.wave.2.fill").accessibilityHidden(true) }
                 }
+                if show.settings.keepPlaying { Label(model.away.isReady ? "Läuft weiter, wenn du die App verlässt" : model.away.isPreparing ? "Weiterlaufen ohne App wird vorbereitet" : "Weiterlaufen ohne App folgt gleich", systemImage: model.away.isReady ? "checkmark.circle.fill" : "hourglass").font(.footnote).foregroundStyle(model.away.isReady ? Theme.gold : .secondary).frame(maxWidth: .infinity, alignment: .leading) }
                 if let track = show.music.title { Label(track, systemImage: "music.note").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
             }
             .padding(18).glassEffect(.regular, in: .rect(cornerRadius: 26))
