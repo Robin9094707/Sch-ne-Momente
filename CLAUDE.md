@@ -41,8 +41,8 @@ iOS-27-App (SwiftUI, Swift 5 Modus, XcodeGen) zum Sideloaden. Was sie kann, steh
 
 ## Stand
 
-- **5.0.0**: Glasstärke, Leistungsstufen, Platzhalter und Rückfragen, tägliche Ideen, neue Stile, Übergänge, Stimmungen und Abende, eigene Seite für das Fernsehbild.
-- 4.0.1 (Build 19) hat alle damaligen Tests bestanden. Die Prüfung von 4.0.2 wurde für 5.0 abgebrochen, alles daraus wird dort mitgeprüft.
+- **5.0.1**: Fächer bleibt im Bild, im Ring verdeckt kein Kreis den großen.
+- **5.0.0** (Build 23, alle 40 Tests bestanden, Bilder angesehen): Glasstärke, Leistungsstufen, Platzhalter und Rückfragen, tägliche Ideen, neue Stile, Übergänge, Stimmungen und Abende, eigene Seite für das Fernsehbild.
 
 ### Noch nicht am echten Gerät bestätigt
 

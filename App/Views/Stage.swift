@@ -585,8 +585,9 @@ struct SlideView: View {
 
     /// Runde Bilder, die langsam um das schönste in der Mitte wandern.
     private var ring: some View {
-        let others = Array(slide.items.dropFirst()), short = min(size.width, size.height * (slide.showsInfo ? 0.86 : 1)), big = short * (isWide ? 0.44 : 0.52), small = short * (others.count > 5 ? 0.21 : 0.25)
-        let rx = isWide ? size.width * 0.34 : size.width * 0.33, ry = isWide ? short * 0.33 : size.height * 0.27
+        let others = Array(slide.items.dropFirst()), short = min(size.width, size.height * (slide.showsInfo ? 0.86 : 1)), big = short * (isWide ? 0.4 : 0.42), small = short * (others.count > 5 ? 0.21 : 0.25)
+        // Abstand so groß, dass kein kleiner Kreis den großen verdeckt.
+        let rx = isWide ? size.width * 0.34 : size.width * 0.36, ry = isWide ? short * 0.36 : size.height * 0.27
         func round(_ item: SlideItem, _ d: CGFloat, _ zoom: CGFloat) -> some View {
             PhotoCell(item: item, size: CGSize(width: d, height: d), radius: d / 2, zoom: zoom, inset: CGSize(width: d * 0.1, height: d * 0.1))
                 .overlay { Circle().strokeBorder(.white.opacity(0.92), lineWidth: 6 * unit) }.shadow(color: .black.opacity(0.5), radius: 26 * unit, y: 12 * unit)
@@ -606,7 +607,8 @@ struct SlideView: View {
     private var fan: some View {
         let n = slide.items.count, middle = Double(n - 1) / 2
         // Die Karten berühren sich nur am Rand, damit keine das Gesicht auf der nächsten verdeckt.
-        let step = min(isWide ? 0.24 : 0.34, 0.74 / Double(max(1, n - 1))), box = CGSize(width: size.width * step * 1.06, height: size.height * (isWide ? 0.56 : 0.4))
+        // Auch ganz aufgefächert bleiben die äußeren Karten im Bild.
+        let step = min(isWide ? 0.225 : 0.32, (isWide ? 0.7 : 0.58) / Double(max(1, n - 1))), box = CGSize(width: size.width * step * 0.92, height: size.height * (isWide ? 0.56 : 0.4))
         return ZStack {
             ForEach(Array(slide.items.enumerated()), id: \.element.id) { i, item in
                 let place = Double(i) - middle, open = shown ? (drifting ? 1.12 : 0.92) : 0.35, photo = fit(item, in: box)
