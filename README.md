@@ -18,12 +18,12 @@ iOS-27-App, die aus den Fotos ausgewählter Menschen stundenlang Collagen erzeug
 - **Dazu:** Zahlen zur Mediathek, fünf Farbwelten, Erinnerung an diesen Tag, Kurzbefehle, Steuerung über Sperrbildschirm und Kopfhörer.
 - **Steht nie still, wird nie dunkel:** Die nächste Folie wird fertig unter der laufenden aufgebaut, bevor sie erscheint. Vier Folien liegen auf Vorrat. Kommt aus iCloud nichts nach, entsteht sofort eine neue Collage aus bereits geladenen Bildern. Jede Vorbereitung hat eine Höchstzeit.
 - **Weiterschauen:** Gesehene Fotos und die letzte Stelle bleiben gespeichert, wahlweise beginnt die Show von vorne.
-- **Zwölf Stile, dreizehn Übergänge,** Fotoeffekte, Tiefeneffekt, Licht, Staub und Filmkorn. Die Stimmung der Bilder führt Regie.
+- **Zwölf Stile, einundzwanzig Übergänge,** Fotoeffekte, Tiefeneffekt, Licht, Staub und Filmkorn. Die Stimmung der Bilder führt Regie.
 - **Filmmomente:** Apples `VideoAnalyzer` findet Höhepunkte in Videos, gezeigt werden nur kurze Ausschnitte.
 - **Orte:** 3D-Kartenflug zu neuen Orten und kleine Karte im Bild.
 - **KI-Texte auf dem Gerät:** Apple Intelligence oder Google Gemma 4 (LiteRT-LM, einmaliger Download von 2,5 GB), mit Namen oder „ihr“ und „euch“. Nennt ein Text etwas, das auf den Bildern nicht erkannt wurde, wird er verworfen.
 - **Fortschritt:** Die Analyse der Mediathek wird laufend gespeichert und kann mit dem Fortschrittsbalken von iOS im Hintergrund weiterlaufen.
-- **Musik:** Sechs eigens erzeugte Stücke passend zur Stimmung, dazu eigene Dateien oder die Musik-App.
+- **Musik:** 18 eigens erzeugte Stücke passend zur Stimmung, dazu eigene Dateien oder die Musik-App.
 
 ## IPA bauen
 
