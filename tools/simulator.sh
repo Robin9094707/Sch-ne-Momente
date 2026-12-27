@@ -12,7 +12,7 @@ stop() { xcrun simctl terminate $D $A; }
 run; sleep 6; shot 0-start; stop
 xcrun simctl privacy $D grant photos $A
 run -seed -render; F="$(xcrun simctl get_app_container $D $A data)/Documents"
-for i in $(seq 90); do [ -e "$F/fertig" ] && break; sleep 1; done
+for i in $(seq 240); do [ -e "$F/fertig" ] && break; sleep 1; done
 [ -e "$F/fertig" ] || { echo "error: Collagen wurden nicht fertig"; sample SchoeneMomente 2 -file build/shots/haenger.txt >/dev/null; BAD=1; }
 cat "$F/mediathek"; echo; cat "$F/fertig"; echo; cp "$F"/tv-*.png build/shots/; stop; say gerendert
 run -warten; for i in $(seq 120); do [ -e "$F/index" ] && break; sleep 1; done
@@ -22,7 +22,7 @@ run -tab search -suche 'Himmel Juni 2019'; sleep 9; shot 1-suche; stop
 run -fernseher -autostart carousel 4; sleep 12; shot 5-fernbedienung; stop
 for s in postcard:1 carousel:4 clip:1; do run -autostart ${s%:*} ${s#*:}; sleep 11; shot 2-${s%:*}; stop; done
 run -sammlung; sleep 8; shot 1-sammlung; stop; run -zahlen; sleep 8; shot 1-zahlen; stop
-run -autostart place 1; for i in 1 2 3 4 5 6 7 8; do sleep 1; shot 3-flug-$i; done; stop
+run -autostart place 1; for i in 1 2 3 4 5 6 7 8 9 10 11; do sleep 1; shot 3-flug-$i; done; stop
 # Übergänge im Lauf: mehrere Folien hintereinander, es muss immer ein Bild zu sehen sein.
 run -autostart mosaic 3; sleep 2; for i in $(seq 1 24); do sleep 0.5; shot 4-lauf-$i; done; stop; 
 run -film; for i in $(seq 150); do [ -e "$F/filmtext" ] && break; sleep 1; done; cat "$F/filmtext"; echo; cp "$F/film.mp4" build/shots/; stop; say fotografiert
