@@ -279,7 +279,7 @@ import SwiftUI
                 if case .quiz = slide.content, !slide.isRevealed, left < 5 { withAnimation(.bouncy) { slide.isRevealed = true } }
                 if !isPaused, lens.scale <= 1.05, left <= 0 { advance() }
                 // Die nächste Folie rechtzeitig unter der laufenden aufbauen.
-                else if upcoming == nil, outgoing.isEmpty, left < 6, let next = ready.first { prepare(next); upcoming = next }
+                else if upcoming == nil, outgoing.isEmpty, let next = ready.first, left < next.lead { prepare(next); upcoming = next }
             } else if !ready.isEmpty { show(ready.removeFirst()) }
             try? await Task.sleep(for: .milliseconds(100))
         }
@@ -617,10 +617,12 @@ extension ShowEngine {
     func present(_ kind: String) async {
         let all = await PhotoLibrary.everything()
         isActive = true; pool = all
+        // Wie im echten Ablauf: Vorspann, darunter entsteht die nächste Folie.
+        func queue(_ s: Slide) { show(Slide(content: .title(TitleCard(title: "Vorspann", subtitle: "", isOpening: true)), showsInfo: false)); ready = [s]; tasks = [Task { await direct() }] }
         if kind == "place" {
             let c = CLLocationCoordinate2D(latitude: 41.387, longitude: 2.17)
-            show(Slide(content: .place(PlaceCard(coordinate: c, name: "Barcelona, Spanien", date: "Juni 2021", seed: 1))))
-        } else if let v = all.first(where: { $0.mediaType == .video }), let slide = await composeClip(v) { show(slide) } else { problem = "Kein Videoausschnitt" }
+            queue(Slide(content: .place(PlaceCard(coordinate: c, name: "Barcelona, Spanien", date: "Juni 2021", seed: 1))))
+        } else if let v = all.first(where: { $0.mediaType == .video }), let slide = await composeClip(v) { queue(slide) } else { problem = "Kein Videoausschnitt" }
     }
 
     /// Rendert jeden Stil in Fernsehauflösung – zur Sichtprüfung im CI.

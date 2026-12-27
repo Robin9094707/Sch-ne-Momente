@@ -18,7 +18,7 @@ struct StageLayer<Content: View>: View {
     private func reveal() { withAnimation(.smooth(duration: kind.duration)) { p = 1 } }
 }
 
-private struct Reveal: ViewModifier, Animatable {
+struct Reveal: ViewModifier, Animatable {
     var p: CGFloat
     let kind: SlideTransition
     var animatableData: CGFloat { get { p } set { p = newValue } }
@@ -33,16 +33,16 @@ private struct Reveal: ViewModifier, Animatable {
         case .slide: content.visualEffect { v, g in v.offset(x: g.size.width * q) }.shadow(color: .black.opacity(0.5 * q), radius: 40)
         case .drop: content.rotationEffect(.degrees(q * 5)).visualEffect { v, g in v.offset(y: -g.size.height * 1.15 * q) }.shadow(color: .black.opacity(0.5 * q), radius: 40)
         case .flip: content.rotation3DEffect(.degrees(q * 88), axis: (0, 1, 0), anchor: .leading, perspective: 0.45).opacity(min(1, p * 4))
-        case .iris: content.mask { GeometryReader { g in Circle().frame(width: hypot(g.size.width, g.size.height) * 1.02 * p).position(x: g.size.width / 2, y: g.size.height / 2) } }
+        case .iris: content.mask { if p >= 1 { Rectangle() };  GeometryReader { g in let d = hypot(g.size.width, g.size.height) * 1.02 * p; Circle().frame(width: d, height: d).position(x: g.size.width / 2, y: g.size.height / 2) } }
         case .wipe:
-            content.mask {
+            content.mask { if p >= 1 { Rectangle() }; 
                 LinearGradient(stops: [.init(color: .black, location: p * 1.4 - 0.4), .init(color: .clear, location: p * 1.4)], startPoint: .leading, endPoint: .trailing)
             }
-        case .heart: content.mask { GeometryReader { g in Image(systemName: "heart.fill").resizable().scaledToFit().frame(width: hypot(g.size.width, g.size.height) * 2.6 * p * p).position(x: g.size.width / 2, y: g.size.height / 2) } }
+        case .heart: content.mask { if p >= 1 { Rectangle() };  GeometryReader { g in Image(systemName: "heart.fill").resizable().frame(width: hypot(g.size.width, g.size.height) * 2.7 * p * p, height: hypot(g.size.width, g.size.height) * 2.5 * p * p).position(x: g.size.width / 2, y: g.size.height / 2) } }
         case .curtain:
-            content.mask { GeometryReader { g in Rectangle().frame(width: (g.size.width + 60) * p).blur(radius: 18 * q).position(x: g.size.width / 2, y: g.size.height / 2) } }
+            content.mask { if p >= 1 { Rectangle() };  GeometryReader { g in Rectangle().frame(width: (g.size.width + 60) * p).blur(radius: 18 * q).position(x: g.size.width / 2, y: g.size.height / 2) } }
         case .tiles:
-            content.mask {
+            content.mask { if p >= 1 { Rectangle() }; 
                 Canvas { c, size in
                     let nx = size.width > size.height ? 8 : 5, ny = size.width > size.height ? 5 : 9
                     for x in 0..<nx { for y in 0..<ny {
@@ -53,7 +53,7 @@ private struct Reveal: ViewModifier, Animatable {
                 }
             }
         case .blinds:
-            content.mask {
+            content.mask { if p >= 1 { Rectangle() }; 
                 GeometryReader { g in
                     let w = g.size.width / 9
                     HStack(spacing: 0) { ForEach(0..<9, id: \.self) { i in Rectangle().frame(width: (w + 1) * min(1, max(0, p * 1.6 - CGFloat(i) * 0.075))).frame(width: w, alignment: .leading) } }

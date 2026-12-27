@@ -34,6 +34,8 @@ enum ColorWorld: String, Codable, Titled {
 enum Theme {
     static var gold: Color { Look.shared.world.accent }
     static var night: [Color] { Look.shared.world.night }
+    /// Lässt Titelbilder unten weich in den Hintergrund übergehen.
+    static var fade: LinearGradient { LinearGradient(stops: [.init(color: .black, location: 0.72), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
 }
 
 /// Fertige Abende mit einem Tipp. Deine eigenen Einstellungen bleiben dabei unverändert.

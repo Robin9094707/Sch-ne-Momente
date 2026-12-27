@@ -171,7 +171,8 @@ struct RemoteView: View {
     var body: some View {
         ZStack {
             AmbientBackground()
-            if let b = show.current?.backdrop { Image(uiImage: b).resizable().scaledToFill().opacity(0.35).blur(radius: 30).ignoresSafeArea().allowsHitTesting(false) }
+            Color.clear.overlay { if let b = show.current?.backdrop { Image(uiImage: b).resizable().scaledToFill().opacity(0.35).blur(radius: 30) } }
+                .clipped().ignoresSafeArea().allowsHitTesting(false)
             GeometryReader { geo in
                 ScrollView {
                     VStack(spacing: 22) {

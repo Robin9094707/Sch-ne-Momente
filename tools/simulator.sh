@@ -20,8 +20,9 @@ shot 1-heute; cat "$F/index" || { echo "error: Index wurde nicht fertig"; BAD=1;
 for t in people discover settings; do run -tab $t; sleep 7; shot 1-$t; stop; done
 run -tab search -suche 'Himmel Juni 2019'; sleep 9; shot 1-suche; stop
 run -fernseher -autostart carousel 4; sleep 12; shot 5-fernbedienung; stop
-for s in postcard:1 carousel:4 clip:1; do run -autostart ${s%:*} ${s#*:}; sleep 9; shot 2-${s%:*}; stop; done
-run -autostart place 1; for i in 4 7 10 13; do sleep 3; shot 3-flug-$i; done; stop
+for s in postcard:1 carousel:4 clip:1; do run -autostart ${s%:*} ${s#*:}; sleep 11; shot 2-${s%:*}; stop; done
+run -sammlung; sleep 8; shot 1-sammlung; stop; run -zahlen; sleep 8; shot 1-zahlen; stop
+run -autostart place 1; for i in 3 6 9 12 15; do sleep 3; shot 3-flug-$i; done; stop
 # Übergänge im Lauf: mehrere Folien hintereinander, es muss immer ein Bild zu sehen sein.
 run -autostart mosaic 3; sleep 2; for i in $(seq 1 24); do sleep 0.5; shot 4-lauf-$i; done; stop; 
 run -film; for i in $(seq 150); do [ -e "$F/filmtext" ] && break; sleep 1; done; cat "$F/filmtext"; echo; cp "$F/film.mp4" build/shots/; stop; say fotografiert

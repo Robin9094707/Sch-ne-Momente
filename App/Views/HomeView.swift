@@ -59,9 +59,10 @@ struct TodayView: View {
     @Environment(AppModel.self) private var model
     @State private var showAirPlay = false
     @Namespace private var space
+    @State private var path = NavigationPath()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 36) {
                     hero
@@ -83,6 +84,13 @@ struct TodayView: View {
             .ignoresSafeArea(edges: .top)
             .background { AmbientBackground() }
             .showcases(space)
+            .navigationDestination(for: String.self) { _ in NumbersView() }
+            #if DEBUG
+            .task {
+                if ProcessInfo.processInfo.arguments.contains("-sammlung") { try? await Task.sleep(for: .seconds(2)); path.append(Showcase(source: .all, title: "Alle Momente")) }
+                if ProcessInfo.processInfo.arguments.contains("-zahlen") { try? await Task.sleep(for: .seconds(4)); path.append("zahlen") }
+            }
+            #endif
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showAirPlay = true } label: { Image(systemName: model.tv == nil ? "airplay.video" : "tv.badge.checkmark") }.accessibilityLabel("Fernseher verbinden")
@@ -98,12 +106,13 @@ struct TodayView: View {
             Group {
                 if let cover = pick?.cover { AssetImage(asset: cover, pixel: 1600).id(cover.localIdentifier) } else { HeroCarousel(assets: model.discover.hero) }
             }
+            .mask { Theme.fade }
             .visualEffect { v, g in
                 // Zieht man die Seite nach unten, wächst das Titelbild mit.
                 let pull = max(0, g.frame(in: .scrollView).minY)
                 return v.scaleEffect(1 + pull / max(1, g.size.height), anchor: .bottom)
             }
-            LinearGradient(stops: [.init(color: .black.opacity(0.4), location: 0), .init(color: .clear, location: 0.28), .init(color: .clear, location: 0.45), .init(color: .black.opacity(0.88), location: 1)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
+            LinearGradient(stops: [.init(color: .black.opacity(0.4), location: 0), .init(color: .clear, location: 0.28), .init(color: .clear, location: 0.45), .init(color: .black.opacity(0.88), location: 1)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false).mask { Theme.fade }
             VStack(alignment: .leading, spacing: 14) {
                 Text(pick == nil ? greeting : model.discover.today != nil ? "An diesem Tag" : "Heute für dich").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.gold)
                 Text(pick.map { model.discover.today != nil ? "Vor Jahren, genau heute" : $0.title } ?? "Schöne Momente").font(.system(size: 44, weight: .semibold, design: .serif)).minimumScaleFactor(0.6).lineLimit(2)
@@ -213,7 +222,7 @@ struct TodayView: View {
     }
 
     private var numbers: some View {
-        NavigationLink { NumbersView() } label: {
+        NavigationLink(value: "zahlen") {
             HStack(spacing: 16) {
                 Image(systemName: "chart.bar.xaxis").font(.title2).foregroundStyle(Theme.gold)
                 VStack(alignment: .leading, spacing: 2) {

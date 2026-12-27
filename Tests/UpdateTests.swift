@@ -151,4 +151,22 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(Slide(content: .title(TitleCard(title: "a", subtitle: ""))).duration(20), 4)
         XCTAssertTrue(Evening.auto.isOn(hour: 22)); XCTAssertFalse(Evening.auto.isOn(hour: 12))
     }
+
+    /// Nach jedem Übergang muss der ganze Bildschirm bedeckt sein, auch in den Ecken.
+    @MainActor func testTransitionsEndFullyCovered() throws {
+        for size in [CGSize(width: 90, height: 196), CGSize(width: 192, height: 108)] {
+            for kind in SlideTransition.allCases {
+                for p in [0.999, 1.0] {
+                    let r = ImageRenderer(content: ZStack { Color.black; Color.white.modifier(Reveal(p: p, kind: kind)) }.frame(width: size.width, height: size.height))
+                    r.scale = 1
+                    let cg = try XCTUnwrap(r.cgImage), w = cg.width, h = cg.height
+                    var pixels = [UInt8](repeating: 0, count: w * h)
+                    let c = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+                    c.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+                    let inner = (3..<h - 3).flatMap { y in (3..<w - 3).map { pixels[y * w + $0] } }
+                    XCTAssertGreaterThan(inner.min()!, 215, "\(kind) bei \(p), \(size)")
+                }
+            }
+        }
+    }
 }

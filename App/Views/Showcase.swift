@@ -59,9 +59,9 @@ struct ShowcaseView: View {
 
     private var header: some View {
         ZStack(alignment: .bottomLeading) {
-            AssetImage(asset: best, pixel: 1600)
+            AssetImage(asset: best, pixel: 1600).mask { Theme.fade }
                 .visualEffect { v, g in v.scaleEffect(1 + max(0, g.frame(in: .scrollView).minY) / max(1, g.size.height), anchor: .bottom) }
-            LinearGradient(stops: [.init(color: .black.opacity(0.35), location: 0), .init(color: .clear, location: 0.35), .init(color: .black.opacity(0.85), location: 1)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
+            LinearGradient(stops: [.init(color: .black.opacity(0.35), location: 0), .init(color: .clear, location: 0.35), .init(color: .black.opacity(0.85), location: 1)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false).mask { Theme.fade }
             VStack(alignment: .leading, spacing: 6) {
                 Text(showcase.title).font(.system(size: 40, weight: .semibold, design: .serif)).minimumScaleFactor(0.6).lineLimit(2)
                 if let assets, !assets.isEmpty { Text(detail(assets)).font(.subheadline.weight(.medium)).opacity(0.85) }

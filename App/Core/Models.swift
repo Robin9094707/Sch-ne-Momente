@@ -447,6 +447,9 @@ struct Quiz: Equatable {
 
     var style: CollageStyle? { if case .photos(let s) = content { s } else { nil } }
 
+    /// So viele Sekunden vorher wird die Folie verdeckt aufgebaut. Karten und Filme brauchen am längsten.
+    var lead: Double { switch content { case .place, .clip: 60; default: 6 } }
+
     func duration(_ standard: Double) -> Double {
         switch content {
         case .photos: standard
