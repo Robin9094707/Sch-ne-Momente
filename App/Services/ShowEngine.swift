@@ -547,7 +547,7 @@ import SwiftUI
         let photos = eligible().filter { $0.mediaType == .image && $0.creationDate != nil }.shuffled()
         let year = { (a: PHAsset) in Calendar.current.component(.year, from: a.creationDate!) }
         var pair: (PHAsset, PHAsset)?
-        if case .people(let ids, _)? = session?.source, ids.count == 1 {
+        if case .people(let ids, _, _)? = session?.source, ids.count == 1 {
             let faces = photos.filter { (1...3).contains(index.insights[$0.localIdentifier]?.faces ?? 0) }
             if let old = faces.min(by: { year($0) < year($1) }), let late = faces.first(where: { year($0) - year(old) >= 3 }), let early = faces.first(where: { year(late) - year($0) >= 3 }) { pair = (early, late) }
         } else {
