@@ -12,15 +12,15 @@ struct StageView: View {
         GeometryReader { geo in
             ZStack {
                 Color.black
-                if let slide = show.current {
-                    SlideView(slide: slide, size: geo.size, settings: show.settings, isPreview: isPreview, isPaused: show.isPaused)
-                        .id(slide.id)
-                        .transition(.reveal(slide.transition))
-                        .zIndex(Double(slide.order))
+                ForEach([show.outgoing, show.current].compactMap { $0 }) { slide in
+                    StageLayer(kind: slide.transition) {
+                        SlideView(slide: slide, size: geo.size, settings: show.settings, isPreview: isPreview, isPaused: show.isPaused || slide.id != show.current?.id)
+                    }
+                    .transition(.identity)
+                    .zIndex(Double(slide.order))
                 }
                 if show.settings.showClock, !isPreview, show.current != nil { ClockView(size: geo.size).zIndex(.greatestFiniteMagnitude) }
             }
-            .animation(.smooth(duration: 1.5), value: show.current?.id)
         }
         .clipped()
         .ignoresSafeArea()
@@ -145,7 +145,8 @@ struct SlideView: View {
         .frame(width: area.width, height: area.height, alignment: .topLeading)
     }
 
-    private var textZone: CGFloat { slide.showsInfo ? 0.77 : 0.95 }
+    /// Hochkant bleibt oben Platz für die Dynamic Island.
+    private var textZone: CGFloat { slide.showsInfo ? (isWide ? 0.77 : 0.71) : (isWide ? 0.95 : 0.86) }
 
     private var prints: some View {
         let area = CGSize(width: size.width * 0.96, height: size.height * textZone)
@@ -167,7 +168,7 @@ struct SlideView: View {
             }
         }
         .frame(width: area.width, height: area.height)
-        .offset(y: slide.showsInfo ? -size.height * 0.105 : 0)
+        .offset(y: slide.showsInfo ? -size.height * (isWide ? 0.105 : 0.07) : 0)
     }
 
     /// Gerahmte Bilder an einer dunklen Wand, jedes mit eigenem Licht.
@@ -195,7 +196,7 @@ struct SlideView: View {
                 }
             }
             .frame(width: area.width, height: area.height)
-            .offset(y: slide.showsInfo ? -size.height * 0.09 : 0)
+            .offset(y: slide.showsInfo ? -size.height * (isWide ? 0.09 : 0.07) : 0)
             .rotation3DEffect(.degrees(isStill ? 0 : drifting ? 3 : -3), axis: (0, 1, 0), perspective: 0.5)
             .scaleEffect(drift(0.05))
         }
@@ -388,6 +389,7 @@ private struct PlaceFlight: View {
                     .mapStyle(.imagery(elevation: .realistic))
                     .mapControlVisibility(.hidden)
                     .mapCameraKeyframeAnimator(trigger: flying) { _ in
+                        KeyframeTrack(\MapCamera.centerCoordinate) { LinearKeyframe(card.coordinate, duration: 10.2) }
                         KeyframeTrack(\MapCamera.distance) {
                             CubicKeyframe(1_200_000, duration: 1.6)
                             CubicKeyframe(90_000, duration: 2.6)
@@ -418,7 +420,7 @@ private struct PlaceFlight: View {
             .padding(.horizontal, 60 * unit)
             .opacity(flying ? 1 : 0).offset(y: flying ? 0 : 30 * unit)
             .animation(.smooth(duration: 1.6).delay(1.4), value: flying)
-            .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 130 * unit)
+            .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, (size.width > size.height ? 130 : 430) * unit)
         }
         .onAppear { flying = true }
     }

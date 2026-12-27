@@ -5,6 +5,8 @@ import SwiftUI
 /// auch ohne Internet: Dann entsteht sofort eine neue Collage aus bereits geladenen Bildern.
 @MainActor @Observable final class ShowEngine {
     private(set) var current: Slide?
+    /// Liegt noch unter der neuen Folie, bis deren Übergang fertig ist.
+    private(set) var outgoing: Slide?
     private(set) var isActive = false
     private(set) var isPaused = false
     private(set) var problem: String?
@@ -77,7 +79,7 @@ import SwiftUI
         tasks.forEach { $0.cancel() }
         tasks = []; ready = []; history = []; pool = []; moments = []; queued = []; reserve = []; generation += 1
         isActive = false; endsAt = nil; isCatchingUp = false
-        current = nil; session = nil
+        current = nil; outgoing = nil; session = nil
         captions.cancel()
         music.stop()
     }
@@ -237,7 +239,9 @@ import SwiftUI
         history.append(slide)
         if history.count > 5 { history.removeFirst() }
         reserve = (reserve + slide.items.filter { i in !reserve.contains { $0.id == i.id } }).suffix(8)
+        outgoing = current?.id == slide.id ? nil : current
         current = slide
+        Task { try? await Task.sleep(for: .seconds(slide.transition.duration + 0.8)); if current?.id == slide.id { outgoing = nil } }
         music.follow(slide.mood)
         if case .clip = slide.content { music.duck(settings.clipSound) } else { music.duck(false) }
         if !slide.assetIDs.isEmpty, session != nil { session!.markSeen(slide.assetIDs, showing: slide.items.isEmpty ? nil : slide.items.map(\.id)); sessions.update(session!) }

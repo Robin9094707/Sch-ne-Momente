@@ -24,6 +24,12 @@ struct VideoClip: Codable, Equatable, Sendable {
         return (String(id[..<i]), n)
     }
 
+    /// Ausschnitt rund um einen Zeitpunkt, der sicher innerhalb des Videos liegt.
+    static func around(_ time: Double, limit: Double, videoLength: Double) -> VideoClip? {
+        let l = min(limit, videoLength)
+        return trimmed(start: min(max(0, time - l / 2), videoLength - l), length: l, limit: limit, videoLength: videoLength)
+    }
+
     /// Kürzt ein Highlight auf ein angenehmes Teilstück und lässt zu kurze weg.
     static func trimmed(start: Double, length: Double, limit: Double, videoLength: Double) -> VideoClip? {
         let s = max(0, start), l = min(length, limit, videoLength - s)

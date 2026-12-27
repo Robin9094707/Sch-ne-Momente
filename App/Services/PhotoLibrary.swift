@@ -242,7 +242,7 @@ enum PhotoAnalyzer {
               let cg = small.cgImage else { return nil }
         let ci = CIImage(cgImage: cg)
         let blurred = ci.clampedToExtent().applyingGaussianBlur(sigma: 14).cropped(to: ci.extent)
-            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.1, kCIInputBrightnessKey: -0.12])
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.85]).applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.7])
         return context.createCGImage(blurred, from: ci.extent).map { UIImage(cgImage: $0) }
     }
 

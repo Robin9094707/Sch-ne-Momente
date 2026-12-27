@@ -21,6 +21,7 @@ struct SettingsView: View {
                 Section { link("Personen und Analyse", "person.2.fill", .indigo) { LibrarySettings() } }
                 Section { LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") }
             }
+            .scrollContentBackground(.hidden).background { AmbientBackground() }
             .navigationTitle("Einstellungen").navigationBarTitleDisplayMode(isSheet ? .inline : .large)
             .toolbar { if isSheet { Button("Fertig", systemImage: "checkmark") { dismiss() } } }
         }

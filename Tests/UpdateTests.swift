@@ -60,6 +60,8 @@ final class UpdateTests: XCTestCase {
     func testClipsStayShort() {
         XCTAssertEqual(VideoClip.trimmed(start: 5, length: 40, limit: 8, videoLength: 60)?.length, 8)
         XCTAssertNil(VideoClip.trimmed(start: 59, length: 8, limit: 8, videoLength: 60))
+        XCTAssertEqual(VideoClip.around(7.9, limit: 8, videoLength: 8), VideoClip(start: 0, length: 8))
+        XCTAssertEqual(VideoClip.around(58, limit: 8, videoLength: 60), VideoClip(start: 52, length: 8))
         let part = VideoClip.split(VideoClip.faceID(video: "AB/L0/001", index: 2))
         XCTAssertEqual(part.asset, "AB/L0/001"); XCTAssertEqual(part.clip, 2)
     }

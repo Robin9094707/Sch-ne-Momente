@@ -104,7 +104,7 @@ actor Indexer {
                     group.addTask {
                         guard let r = await ImageLoader.shared.load(asset, maxPixel: 900, timeout: 15), r.isFull else { return (id, nil, nil) }
                         let face = needsFace ? Self.input(r.image, id: id, in: temp) : nil
-                        let insight = needsInsight ? await PhotoAnalyzer.analyze(r.image, id: id, on: .index, timeout: 60) : nil
+                        let insight = needsInsight ? await PhotoAnalyzer.analyze(r.image, id: id, on: .index, timeout: 600) : nil
                         return (id, insight, face)
                     }
                 }
@@ -135,7 +135,7 @@ actor Indexer {
             for i in clips.indices {
                 guard let frame = try? await generator.image(at: CMTime(seconds: clips[i].start + clips[i].length / 2, preferredTimescale: 600)).image else { continue }
                 let image = UIImage(cgImage: frame)
-                clips[i].faces = await PhotoAnalyzer.analyze(image, id: id, on: .index, timeout: 60)?.faces ?? 0
+                clips[i].faces = await PhotoAnalyzer.analyze(image, id: id, on: .index, timeout: 600)?.faces ?? 0
                 if needsFaces, let input = Self.input(image, id: VideoClip.faceID(video: id, index: i), in: temp) { inputs.append(input) }
             }
             let insight = VideoInsight(id: id, clips: clips)
@@ -153,16 +153,16 @@ actor Indexer {
     /// Findet mit Apples VideoAnalyzer die Höhepunkte; ohne Ergebnis hilft das beste Einzelbild.
     private static func highlights(_ asset: AVURLAsset, length: Double, limit: Double) async -> [VideoClip] {
         let video = MediaIntelligenceVideoAsset(id: .init(asset.url.absoluteString), kind: .url(asset.url))
-        guard let (highlight, keyFrame) = try? await VideoAnalyzer.shared.analyze(video, for: HighlightAnalysisRequest(), KeyFrameAnalysisRequest()) else {
-            return VideoClip.trimmed(start: max(0, length / 2 - limit / 2), length: limit, limit: limit, videoLength: length).map { [$0] } ?? []
-        }
         var clips: [VideoClip] = []
-        if let result = try? highlight.get() {
-            clips = result.highlights.compactMap { VideoClip.trimmed(start: $0.start.seconds, length: $0.duration.seconds, limit: limit, videoLength: length) }
+        if let (highlight, keyFrame) = try? await VideoAnalyzer.shared.analyze(video, for: HighlightAnalysisRequest(), KeyFrameAnalysisRequest()) {
+            if let result = try? highlight.get() {
+                clips = result.highlights.compactMap { VideoClip.trimmed(start: $0.start.seconds, length: $0.duration.seconds, limit: limit, videoLength: length) }
+            }
+            if clips.isEmpty, let key = try? keyFrame.get(), key.timestamp.isNumeric {
+                clips = [VideoClip.around(key.timestamp.seconds, limit: limit, videoLength: length)].compactMap { $0 }
+            }
         }
-        if clips.isEmpty, let key = try? keyFrame.get() {
-            clips = VideoClip.trimmed(start: max(0, key.timestamp.seconds - limit / 2), length: limit, limit: limit, videoLength: length).map { [$0] } ?? []
-        }
+        if clips.isEmpty { clips = [VideoClip.around(length / 2, limit: limit, videoLength: length)].compactMap { $0 } }
         return Array(clips.prefix(3))
     }
 

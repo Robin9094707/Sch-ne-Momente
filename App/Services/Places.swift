@@ -33,7 +33,7 @@ import UIKit
         if let hit = maps[key] { return hit }
         let o = MKMapSnapshotter.Options()
         o.camera = MKMapCamera(lookingAtCenter: c, fromDistance: distance, pitch: 45, heading: 20)
-        o.preferredConfiguration = MKHybridMapConfiguration(elevationStyle: .realistic)
+        o.preferredConfiguration = MKImageryMapConfiguration(elevationStyle: .realistic)
         o.size = size
         let shooter = MKMapSnapshotter(options: o)
         let timer = Task { try await Task.sleep(for: .seconds(8)); shooter.cancel() }

@@ -1,11 +1,15 @@
 import SwiftUI
 
-extension AnyTransition {
-    /// Die neue Folie legt sich über die alte. Die alte bleibt liegen, bis der Übergang vorbei ist.
-    static func reveal(_ kind: SlideTransition) -> AnyTransition {
-        let move = Animation.smooth(duration: kind.duration)
-        return .asymmetric(insertion: .modifier(active: Reveal(p: 0, kind: kind), identity: Reveal(p: 1, kind: kind)).animation(move),
-                           removal: .modifier(active: Reveal(p: 0.999, kind: .fade), identity: Reveal(p: 1, kind: .fade)).animation(.linear(duration: 2.2)))
+/// Eine Folie auf der Bühne. Sie blendet sich genau einmal ein und bleibt danach liegen, bis die
+/// nächste sie ganz verdeckt hat – so ist zwischen zwei Folien nie Schwarz zu sehen.
+struct StageLayer<Content: View>: View {
+    let kind: SlideTransition
+    @ViewBuilder let content: Content
+    @State private var p: CGFloat = 0
+
+    var body: some View {
+        content.modifier(Reveal(p: p, kind: kind))
+            .onAppear { withAnimation(.smooth(duration: kind.duration)) { p = 1 } }
     }
 }
 

@@ -26,7 +26,7 @@ struct PlayerView: View {
             if let problem = show.problem {
                 VStack(spacing: 16) {
                     Text(problem).multilineTextAlignment(.center)
-                    Button("Schließen") { close() }.buttonStyle(.glassProminent)
+                    Button { close() } label: { Text("Schließen").foregroundStyle(.black) }.buttonStyle(.glassProminent)
                 }
                 .padding(28).glassEffect(.regular, in: .rect(cornerRadius: 28)).padding(32)
             }
