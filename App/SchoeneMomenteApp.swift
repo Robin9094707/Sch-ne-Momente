@@ -63,7 +63,7 @@ enum DebugLaunch {
     @MainActor static func run(_ model: AppModel) async {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-seed") { await seed() }
-        if args.contains("-render") { await model.show.renderSamples(await PhotoLibrary.everything().filter { $0.mediaType == .image }, to: .documentsDirectory); return }
+        if args.contains("-render") { model.index.isPausedByUser = true; defer { model.index.isPausedByUser = false }; await model.show.renderSamples(await PhotoLibrary.everything().filter { $0.mediaType == .image }, to: .documentsDirectory); return }
         if let i = args.firstIndex(of: "-tab"), args.count > i + 1 { model.tab = ["people": .people, "discover": .discover, "settings": .settings, "search": .search][args[i + 1]] ?? .today }
         if args.contains("-warten") {
             for _ in 0..<240 where model.index.state != .done { if case .failed = model.index.state { break }; try? await Task.sleep(for: .seconds(0.5)) }

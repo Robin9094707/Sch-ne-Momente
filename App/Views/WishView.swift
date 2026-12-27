@@ -93,6 +93,13 @@ struct WishView: View {
         if r.assets.isEmpty {
             ContentUnavailableView("Dazu habe ich nichts gefunden", systemImage: "photo.on.rectangle.angled", description: Text(model.index.isWorking ? "Deine Bilder werden gerade noch entdeckt. Merk dir die Beschreibung, dann füllt sie sich von selbst." : "Versuche es mit anderen Worten oder lass etwas weg."))
             if model.index.isWorking, let w = wish { Button("Beschreibung merken") { model.search.keep(w); dismiss() }.buttonStyle(.glass).frame(maxWidth: .infinity) }
+        } else if r.isUnsure {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Meinst du vielleicht das?").font(.system(.title3, design: .serif, weight: .semibold))
+                Text("Sicher bin ich mir hier nicht. Halte ein passendes Bild gedrückt und wähle „Genau das meine ich“, dann suche ich danach weiter.").font(.footnote).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20)
+            PhotoGrid(assets: Array(r.assets.reversed()), judge: judge) { opened = Opened(id: $0.localIdentifier) }
         } else {
             HStack(spacing: 12) {
                 Button { play() } label: { Label("Abspielen", systemImage: model.tv == nil ? "play.fill" : "play.tv.fill").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 36) }.buttonStyle(.glassProminent).disabled(model.isPreparing)

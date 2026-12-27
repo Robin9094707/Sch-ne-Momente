@@ -486,7 +486,7 @@ struct SlideView: View {
 
     /// Runde Bilder, die langsam um das schönste in der Mitte wandern.
     private var ring: some View {
-        let others = Array(slide.items.dropFirst()), short = min(size.width, size.height * (slide.showsInfo ? 0.86 : 1)), big = short * (isWide ? 0.5 : 0.52), small = short * (others.count > 5 ? 0.24 : 0.29)
+        let others = Array(slide.items.dropFirst()), short = min(size.width, size.height * (slide.showsInfo ? 0.86 : 1)), big = short * (isWide ? 0.44 : 0.52), small = short * (others.count > 5 ? 0.21 : 0.25)
         let rx = isWide ? size.width * 0.34 : size.width * 0.33, ry = isWide ? short * 0.33 : size.height * 0.27
         func round(_ item: SlideItem, _ d: CGFloat, _ zoom: CGFloat) -> some View {
             PhotoCell(item: item, size: CGSize(width: d, height: d), radius: d / 2, zoom: zoom, inset: CGSize(width: d * 0.1, height: d * 0.1))

@@ -126,10 +126,15 @@ enum LayoutEngine {
             if bestCost < 1.5 { break search }
         }
         let c = focus.map { CGPoint(x: best.minX + $0.midX * best.width, y: best.minY + $0.midY * best.height) } ?? CGPoint(x: best.midX, y: best.midY)
-        var zoom = CGFloat.infinity
-        for (_, b) in heads {
+        // Liegt der Mittelpunkt außerhalb, schöbe jeder Zoom die Gesichter hinaus.
+        var zoom: CGFloat = window.contains(c) ? .infinity : 1
+        func inside(_ b: CGRect) -> CGRect? {
             let f = CGRect(x: best.minX + b.minX * best.width, y: best.minY + b.minY * best.height, width: b.width * best.width, height: b.height * best.height)
-            guard window.insetBy(dx: -1, dy: -1).contains(f) else { continue }
+            return window.insetBy(dx: -max(1, f.width * 0.05), dy: -max(1, f.height * 0.05)).contains(f) ? f : nil
+        }
+        for (i, face) in faces.enumerated() {
+            // Fehlt schon etwas Luft über dem Kopf, zählt das Gesicht selbst.
+            guard let f = inside(heads[i].1) ?? inside(face) else { continue }
             if f.maxX > c.x { zoom = min(zoom, (window.maxX - c.x) / (f.maxX - c.x)) }
             if f.minX < c.x { zoom = min(zoom, (c.x - window.minX) / (c.x - f.minX)) }
             if f.maxY > c.y { zoom = min(zoom, (window.maxY - c.y) / (f.maxY - c.y)) }

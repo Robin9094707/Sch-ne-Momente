@@ -12,7 +12,7 @@ stop() { xcrun simctl terminate $D $A; }
 run; sleep 6; shot 0-start; stop
 xcrun simctl privacy $D grant photos $A
 run -seed -render; F="$(xcrun simctl get_app_container $D $A data)/Documents"
-for i in $(seq 240); do [ -e "$F/fertig" ] && break; sleep 1; done
+for i in $(seq 420); do [ -e "$F/fertig" ] && break; sleep 1; done
 [ -e "$F/fertig" ] || { echo "error: Collagen wurden nicht fertig"; sample SchoeneMomente 2 -file build/shots/haenger.txt >/dev/null; BAD=1; }
 cat "$F/mediathek"; echo; cat "$F/fertig"; echo; cp "$F"/tv-*.png build/shots/; stop; say gerendert
 run -warten; for i in $(seq 240); do [ -e "$F/index" ] && break; sleep 1; done

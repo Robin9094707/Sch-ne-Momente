@@ -14,7 +14,7 @@ import SwiftUI
 
 /// Sucht in Namen, Orten, Zeiten und Bildinhalten – vollständig auf dem Gerät.
 @MainActor @Observable final class SearchService {
-    struct Result { var isExact = false; var filter = SearchFilter(); var assets: [PHAsset] = []; var clips: [String: Set<Int>] = [:] }
+    struct Result { var isExact = false; /** Nichts passt eindeutig, das hier kommt der Beschreibung am nächsten. */ var isUnsure = false; var filter = SearchFilter(); var assets: [PHAsset] = []; var clips: [String: Set<Int>] = [:] }
     private(set) var recent: [String] = UserDefaults.standard.stringArray(forKey: "suchen") ?? []
     private var learned: [String: [String]] = [:]
     /// Gemerkte Beschreibungen. Sie füllen sich von selbst mit neuen Fotos.
@@ -93,15 +93,16 @@ import SwiftUI
                 return f.matches(.init(date: a.creationDate, cell: a.location.map(Discover.cell), isFavorite: a.isFavorite, isVideo: a.mediaType == .video, isLive: a.mediaSubtypes.contains(.photoLive), tags: i?.tags ?? [], faces: faces))
             }
         }.value
-        var exact = false
+        var exact = false, unclear = false
         if let scene {
             let rank = Dictionary(uniqueKeysWithValues: open.enumerated().map { ($1, $0) })
             let doubtful = assets.filter { !scene.contains($0.localIdentifier) }.sorted { rank[$0.localIdentifier, default: 0] < rank[$1.localIdentifier, default: 0] }
             var yes: Set<String> = []
             if checks, !doubtful.isEmpty { (yes, exact) = await verify(Array(doubtful.prefix(30)), filter.scene) } else { yes = Set(doubtful.map(\.localIdentifier).filter { verdicts[filter.scene + "|" + $0] == true }) }
             assets = assets.filter { scene.contains($0.localIdentifier) || yes.contains($0.localIdentifier) }
+            if checks, !exact, assets.isEmpty, !doubtful.isEmpty { assets = doubtful.prefix(24).reversed(); unclear = true }
         }
-        return Result(isExact: exact, filter: filter, assets: assets, clips: parts)
+        return Result(isExact: exact, isUnsure: unclear, filter: filter, assets: assets, clips: parts)
     }
 
     /// Apple Intelligence schaut sich die Zweifelsfälle einzeln an.
