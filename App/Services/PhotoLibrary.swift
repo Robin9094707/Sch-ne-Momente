@@ -244,6 +244,8 @@ enum PhotoAnalyzer {
             case .pastel: input.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.78, kCIInputContrastKey: 0.92, kCIInputBrightnessKey: 0.035])
             case .silver: input.applyingFilter("CIPhotoEffectTonal").applyingFilter("CIVignette", parameters: ["inputIntensity": 0.6, "inputRadius": 1.7])
             case .crisp: input.applyingFilter("CISharpenLuminance", parameters: ["inputSharpness": 0.55]).applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.06, kCIInputSaturationKey: 1.05])
+            case .lomo: input.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.35, kCIInputContrastKey: 1.12]).applyingFilter("CIVignette", parameters: ["inputIntensity": 1.3, "inputRadius": 1.6])
+            case .moonlight: input.applyingFilter("CITemperatureAndTint", parameters: ["inputNeutral": CIVector(x: 6500, y: 0), "inputTargetNeutral": CIVector(x: 9000, y: 0)]).applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.7, kCIInputBrightnessKey: -0.02])
             case .polaroid: input.applyingFilter("CIPhotoEffectInstant")
             case .vivid: input.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.6]).applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.05])
             }
@@ -279,6 +281,23 @@ enum PhotoAnalyzer {
     }
 
     /// Rundes Porträt für die Personenauswahl. `hint` darf unten- oder obenliegenden Ursprung haben.
+    /// Wie gut ein Porträt gelungen ist (0 bis 1), `nil` wenn es nicht genau einen Menschen gut erkennbar zeigt.
+    static func faceQuality(_ image: UIImage) async -> Float? {
+        await VisionQueue.show.run(timeout: 5, fallback: nil) {
+            guard let cg = image.cgImage else { return nil }
+            let request = VNDetectFaceCaptureQualityRequest()
+            try? VNImageRequestHandler(cgImage: cg, orientation: CGImagePropertyOrientation(image.imageOrientation)).perform([request])
+            func area(_ f: VNFaceObservation) -> CGFloat { f.boundingBox.width * f.boundingBox.height }
+            let faces = (request.results ?? []).sorted { area($0) > area($1) }
+            guard let face = faces.first, face.boundingBox.width > 0.08, faces.count == 1 || area(faces[1]) < area(face) * 0.12 else { return nil }
+            // Abgewandte oder angeschnittene Gesichter taugen nicht.
+            if abs(face.yaw?.doubleValue ?? 0) > 0.8 || abs(face.roll?.doubleValue ?? 0) > 0.6 { return nil }
+            let b = face.boundingBox
+            guard b.minX > 0.01, b.maxX < 0.99, b.minY > 0.01, b.maxY < 0.99 else { return nil }
+            return face.faceCaptureQuality
+        }
+    }
+
     static func portrait(_ image: UIImage, hint: CGRect) async -> UIImage? {
         await VisionQueue.show.run(timeout: 20, fallback: nil) { portraitNow(image, hint: hint) }
     }

@@ -13,6 +13,7 @@ struct SettingsView: View {
             Form {
                 if !isSheet { Section { IndexStatus() } }
                 Section {
+                    link("Welche Bilder", "camera.fill", .mint) { PictureSettings() }
                     link("Aussehen und Glas", "paintpalette.fill", .teal) { LookSettings() }
                     link("Fernseher", "tv.fill", .cyan) { TVSettings() }
                     link("Collagen", "rectangle.3.group", .orange) { CollageSettings() }
@@ -32,7 +33,7 @@ struct SettingsView: View {
             .navigationTitle("Einstellungen").navigationBarTitleDisplayMode(isSheet ? .inline : .large)
             .toolbar { if isSheet { Button("Fertig", systemImage: "checkmark") { dismiss() } } }
             #if DEBUG
-            .navigationDestination(item: $page) { p in if p == "fernseher" { TVSettings() } else { LookSettings() } }
+            .navigationDestination(item: $page) { p in if p == "fernseher" { TVSettings() } else if p == "bilder" { PictureSettings() } else { LookSettings() } }
             .task { if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-seite") { try? await Task.sleep(for: .seconds(2)); page = ProcessInfo.processInfo.arguments[i + 1] } }
             #endif
         }
@@ -243,6 +244,36 @@ private struct TVSettings: View {
     }
 }
 
+/// Nur echte Bilder, nichts doppelt.
+private struct PictureSettings: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var show = model.show
+        let o = model.origins
+        Form {
+            Section {
+                Picker("Welche Bilder", selection: $show.settings.realness) {
+                    ForEach(Realness.allCases) { r in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(r.title)
+                            if !o.known.isEmpty { Text("\(o.count(r).formatted()) Bilder und Filme").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        .tag(r)
+                    }
+                }
+                .pickerStyle(.inline).labelsHidden()
+            } footer: { Text(show.settings.realness.explanation) }
+            if o.isChecking, o.total > o.done {
+                Section { ProgressView(value: Double(o.done), total: Double(max(1, o.total))) { Text("Herkunft wird geprüft") } currentValueLabel: { Text("\(o.done.formatted()) von \(o.total.formatted())") } } footer: { Text("Das geschieht nur einmal und auf deinem iPhone. Bis dahin kommen nach und nach immer mehr Bilder dazu.") }
+            }
+            Section {
+                Toggle("Fast gleiche Bilder nur einmal", isOn: $show.settings.skipSimilar)
+                Toggle("Belege und Dokumente auslassen", isOn: $show.settings.skipDocuments)
+            } footer: { Text("Von einer Serie sehr ähnlicher Aufnahmen kommt nur die schönste in die Show.") }
+        }
+    }
+}
+
 private struct CollageSettings: View {
     @Environment(AppModel.self) private var model
     var body: some View {
@@ -259,7 +290,6 @@ private struct CollageSettings: View {
             Section { Several(set: $show.settings.styles) { $0.symbol } } header: { Text("Stile") } footer: { Text("Mehrere Stile wechseln sich ab.") }
             Section {
                 Toggle("Die schönsten Bilder bevorzugen", isOn: $show.settings.smartSelection)
-                Toggle("Belege und Dokumente auslassen", isOn: $show.settings.skipDocuments)
                 year("Ab Jahr", $show.settings.fromYear)
                 year("Bis Jahr", $show.settings.toYear)
             } header: { Text("Auswahl") }

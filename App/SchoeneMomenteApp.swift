@@ -75,6 +75,19 @@ enum DebugLaunch {
             await model.people.receive(["A", "B", "C"].enumerated().map { k, id in .init(id: id, faces: (0..<8).map { .init(id: "\(id)-\($0)", asset: ids[($0 + k * 5) % ids.count], box: CGRect(x: 0.5, y: 0.55, width: 0.25, height: 0.25)) }) })
             model.people.me = "A"
         }
+        if args.contains("-echt") {
+            for _ in 0..<60 where model.origins.isChecking || model.origins.known.isEmpty { try? await Task.sleep(for: .milliseconds(500)) }
+            let kinds = Dictionary(grouping: model.origins.known.values) { $0.rawValue }.mapValues(\.count).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+            let before = await model.assets(of: .all).assets.count
+            model.show.settings.realness = .camera
+            let after = await model.assets(of: .all).assets, wrong = after.filter { model.origins.known[$0.localIdentifier]?.fits(.camera) != true }.count
+            model.show.settings.realness = .all
+            let photos = await PhotoLibrary.everything().filter { $0.mediaType == .image }
+            var top: [Float] = []
+            for (i, a) in photos.enumerated() { for b in photos.dropFirst(i + 1) { if let x = VectorStore.shared.vector(a.localIdentifier), let y = VectorStore.shared.vector(b.localIdentifier) { top.append(Likeness.cosine(x, y)) } } }
+            let line = "Herkunft: \(kinds.joined(separator: ", ")). Alle \(before), nur Kamera \(after.count), falsch \(wrong). Ähnlichkeit: \(top.sorted(by: >).prefix(6).map { String(format: "%.3f", $0) }.joined(separator: " ")), über 0,975: \(top.count { $0 > 0.975 })"
+            try? line.write(to: .documentsDirectory.appending(path: "echt"), atomically: true, encoding: .utf8)
+        }
         if args.contains("-schmuck") {
             var s = ShowSettings(); s.tvFrame = .glow; s.tvClock = .topRight; s.tvProgress = true; s.tvBack = .glass; s.tvFont = .rounded; s.tvAlways = [.stars]
             model.show.settings = s

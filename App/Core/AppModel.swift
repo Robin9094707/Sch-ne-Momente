@@ -12,6 +12,7 @@ import SwiftUI
     let search = SearchService()
     let film = FilmMaker()
     let muse = Muse()
+    let origins = OriginStore()
     let viewer = Viewer()
     let away = AwayPlayer()
     private var pausedForViewer = false
@@ -61,13 +62,15 @@ import SwiftUI
             self.veilTask = Task { await self.refreshVeil() }
         }
         show.isAllowed = { [weak self] a in self.map { $0.allows(a) && !$0.show.sessions.blocked.contains(a.localIdentifier) } ?? false }
+        origins.onChange = { [weak self] in self?.originsChanged() }
+        show.onRealness = { [weak self] in self?.originsChanged() }
         show.knownNames = { [people] in Array(Set(people.visiblePersons.compactMap(\.name))) }
         show.facts = { [discover] in
             let n = discover.numbers, year = n.first.map { Calendar.current.component(.year, from: $0) }
             return [n.photos > 0 ? Fact(value: n.photos, label: "Bilder") : nil, n.placeCount > 2 ? Fact(value: n.placeCount, label: "Orte") : nil,
                     n.tripCount > 1 ? Fact(value: n.tripCount, label: "Reisen") : nil, year.map { Fact(value: $0, label: "seit") }].compactMap { $0 }
         }
-        show.portraitPhotos = { [weak self] in await self?.portraitPhotos() }
+        show.portraitPhotos = { [weak self] in await self?.portraitPhotos(skipping: $0) }
         BackgroundWork.shared.nightJob = { [weak self] in await self?.begin(); await self?.index.finishOvernight() }
     }
 
@@ -75,7 +78,7 @@ import SwiftUI
 
     /// Die eine Regel für alles, was gezeigt wird: Shows, Suche, Titelbilder, Filme und Erinnerungen.
     func allows(_ a: PHAsset) -> Bool {
-        guard veil.isActive else { return people.hidden.isEmpty }
+        guard veil.isActive || people.hidden.isEmpty else { return false }
         return veil.allows(a.localIdentifier, faces: faces(a))
     }
 
@@ -83,12 +86,28 @@ import SwiftUI
         a.mediaType == .video ? index.clips[a.localIdentifier].map { $0.map(\.faces).max() ?? 0 } : index.insights[a.localIdentifier]?.faces
     }
 
-    private func refreshVeil() async {
-        let fresh = await people.veil()
+    /// Ausgeblendete Menschen und die Herkunft der Bilder in einer Regel.
+    private func currentVeil() async -> Veil {
+        var v = await people.veil()
+        v.screens = origins.screens; v.real = origins.real(show.settings.realness)
+        return v
+    }
+
+    private func originsChanged() {
+        veilTask?.cancel()
+        veilTask = Task {
+            await refreshVeil(force: true)
+            // Kommen nach und nach echte Bilder dazu, wächst auch die laufende Show mit.
+            if !Task.isCancelled, let source = show.session?.source { let s = await assets(of: source); show.extend(s.assets, clips: s.clips) }
+        }
+    }
+
+    private func refreshVeil(force: Bool = false) async {
+        let fresh = await currentVeil()
         guard !Task.isCancelled else { return }
-        let wasActive = veil.isActive
+        let matters = fresh.isActive || veil.isActive || fresh != veil || force
         veil = fresh
-        guard fresh.isActive || wasActive else { return }
+        guard matters else { return }
         veilRevision += 1
         show.purge()
         // Auch ein vorbereiteter Film darf die Person nicht mehr zeigen.
@@ -99,17 +118,19 @@ import SwiftUI
 
     func refreshDiscover() async {
         // Titelbilder erst zeigen, wenn feststeht, wer darauf sein darf.
-        if veil.isActive == people.hidden.isEmpty { veil = await people.veil() }
+        veil = await currentVeil()
         await discover.refresh(index.insights, veil: veil, revision: veilRevision, faces: index.clips.mapValues { $0.map(\.faces).max() ?? 0 })
     }
 
     /// Bilder, auf denen nur ein bestimmter bekannter Mensch zu sehen ist.
-    private func portraitPhotos() async -> (name: String, assets: [PHAsset])? {
+    private func portraitPhotos(skipping: Set<String>) async -> (id: String, name: String, assets: [PHAsset])? {
         var list = people.visiblePersons.filter { $0.name != nil }
         if case .people(let ids, _, _)? = show.session?.source { list = people.visiblePersons.filter { ids.contains($0.id) } }
-        for p in list.shuffled().prefix(3) {
+        // Wer gerade erst dran war, macht Platz für andere.
+        let others = list.filter { !skipping.contains($0.id) }
+        for p in (others.isEmpty ? list : others).shuffled().prefix(3) {
             let found = await people.assets(of: [p.id], together: false).assets.filter { $0.mediaType == .image && $0.creationDate != nil && allows($0) && index.insights[$0.localIdentifier]?.faces == 1 }
-            if found.count >= 3 { return (p.name ?? "", found) }
+            if found.count >= 3 { return (p.id, p.name ?? "", found) }
         }
         return nil
     }
@@ -125,8 +146,10 @@ import SwiftUI
         guard access == .authorized || access == .limited, !hasBegun else { return }
         hasBegun = true
         let clusters = await index.load()
+        await origins.load()
         Task { await refreshDiscover() }
         index.start(needsFaces: await people.load(show.settings.peopleSource, cached: clusters))
+        origins.check()
         if show.settings.reminders { await Reminders.schedule(true) }
     }
 
@@ -147,7 +170,7 @@ import SwiftUI
         show.captions.gemma.finishPending()
         if resumesAfterAway { resumesAfterAway = false; away.stop(); if show.isActive, show.isPaused { show.togglePause() } }
         renewAway()
-        Task { await begin(); index.resumeIfNeeded(); people.refreshPresence() }
+        Task { await begin(); origins.check(); index.resumeIfNeeded(); people.refreshPresence() }
     }
 
     private var resumesAfterAway = false
@@ -242,17 +265,15 @@ import SwiftUI
             let insights = index.insights
             found.assets = await Task.detached { await PhotoLibrary.everything().filter { Discover.matches($0, source, insights) } }.value
         }
-        if !people.hidden.isEmpty {
-            veil = await people.veil()
-            found.assets = found.assets.filter(allows)
-        }
+        veil = await currentVeil()
+        found.assets = found.assets.filter(allows)
         found.assets.sort { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
         return found
     }
 
     func find(_ text: String, wish: Wish? = nil, checks: Bool = false) async -> SearchService.Result {
         var r = await search.find(text, people: people, places: discover.places.filter { !$0.title.isEmpty }.compactMap { p in if case .place(let id) = p.source { (id, p.title) } else { nil } }, insights: index.insights, clips: index.clips, wish: wish, checks: checks)
-        if !people.hidden.isEmpty { veil = await people.veil(); r.assets = r.assets.filter(allows) }
+        veil = await currentVeil(); r.assets = r.assets.filter(allows)
         // „nur wir zwei“: Niemand sonst darf im Bild sein.
         let named = Set(r.filter.people)
         if r.filter.isPrivate, !named.isEmpty {

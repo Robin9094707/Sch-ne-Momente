@@ -231,7 +231,7 @@ struct SlideView: View {
                 compareStage(a, b)
             case .years(let name, let years):
                 backdrop
-                yearsStage(name, years)
+                YearsStage(slide: slide, name: name, years: years, size: size, settings: settings, shown: shown, isRunning: isLive && !isPaused && !isStill, isStill: isStill || isPreview)
             }
             if let a = slide.atmosphere, !isPreview { AtmosphereView(kind: a, seed: slide.seed, isStill: isStill) }
             if slide.showsInfo, hasOverlay { overlayInfo }
@@ -764,32 +764,6 @@ struct SlideView: View {
             }
             .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 12 * unit)
         }
-    }
-
-    /// Ein Mensch durch die Jahre, von links nach rechts.
-    private func yearsStage(_ name: String, _ years: [String]) -> some View {
-        let n = CGFloat(max(1, slide.items.count)), circle = isWide ? min(size.width * 0.86 / n - 26 * unit, size.height * 0.46) : min(size.height * 0.7 / n - 24 * unit, size.width * 0.42)
-        let layout = isWide ? AnyLayout(HStackLayout(spacing: 26 * unit)) : AnyLayout(VStackLayout(spacing: 18 * unit))
-        return VStack(spacing: 40 * unit) {
-            VStack(spacing: 6 * unit) {
-                Text(name).font(.system(size: max(30, 78 * unit), weight: .semibold, design: .serif)).lineLimit(1).minimumScaleFactor(0.5)
-                if name != "Durch die Jahre" { Text("Durch die Jahre").font(.system(size: max(15, 30 * unit), weight: .medium)).opacity(0.8) }
-            }
-            layout {
-                ForEach(Array(zip(slide.items, years).enumerated()), id: \.offset) { i, pair in
-                    let row = isWide ? AnyLayout(VStackLayout(spacing: 16 * unit)) : AnyLayout(HStackLayout(spacing: 34 * unit))
-                    row {
-                        PhotoCell(item: pair.0, size: CGSize(width: circle, height: circle), radius: circle / 2, zoom: drift(0.06))
-                            .overlay { Circle().strokeBorder(Theme.gold, lineWidth: 5 * unit) }
-                            .shadow(color: .black.opacity(0.5), radius: 26 * unit, y: 12 * unit)
-                        Text(pair.1).font(.system(size: max(22, 46 * unit), weight: .semibold, design: .serif)).monospacedDigit()
-                    }
-                    .scaleEffect(shown ? 1 : 0.9)
-                    .animation(.spring(duration: 1, bounce: 0.3).delay(Double(i) * 0.12), value: arrived)
-                }
-            }
-        }
-        .foregroundStyle(.white).shadow(color: .black.opacity(0.3), radius: 6 * unit)
     }
 
     private var editorial: some View {

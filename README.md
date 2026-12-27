@@ -12,6 +12,7 @@ iOS-27-App, die aus den Fotos ausgewählter Menschen stundenlang Collagen erzeug
 - **Weiterlaufen ohne App:** Nebenher entsteht ein Film mit Musik, der per AirPlay übernimmt.
 - **Wer ist das?** Zuletzt gezeigte Bilder öffnen, Gesicht antippen, ausblenden oder zurückholen.
 - **Personen ausblenden:** Wer unter „Nie zeigen“ steht, taucht nirgends auf, auch nicht neben ausgewählten Menschen. Dazu „Sonst niemand im Bild“ und Suchen wie „Anna ohne Ben“.
+- **Nur echte Bilder:** Wahlweise erscheinen überall nur Kamerabilder oder nur iPhone-Aufnahmen. Von fast gleichen Bildern kommt nur das schönste.
 - **Stimmungen:** Großer Abend in sechs Kapiteln, Zu zweit, Sternennacht, Kinoabend, Kaminabend, Partymodus, Kunstgalerie, Quizabend und Zeitreise.
 - **Fernbedienung bei AirPlay:** Vorschau der nächsten Folien, mit zwei Fingern auf dem Fernseher vergrößern, Einzelbilder, Reaktionen, Quiz. Einklappbar, während die Show weiterläuft.
 - **Fernsehbild nach Wunsch:** Rahmen, Uhr mit Datum, Schrift, Platz und Hintergrund der Texte, Musiktitel, Fortschrittslinie, Helligkeit, Dauerstimmung wie Sternschnuppen, Ruhebild und eigene Begrüßung, alles mit Vorschau.
@@ -21,7 +22,7 @@ iOS-27-App, die aus den Fotos ausgewählter Menschen stundenlang Collagen erzeug
 - **Dazu:** Zahlen zur Mediathek, acht Farbwelten, Erinnerung an diesen Tag, Kurzbefehle, Steuerung über Sperrbildschirm und Kopfhörer.
 - **Steht nie still, wird nie dunkel:** Die nächste Folie wird fertig unter der laufenden aufgebaut, bevor sie erscheint. Vier Folien liegen auf Vorrat. Kommt aus iCloud nichts nach, entsteht sofort eine neue Collage aus bereits geladenen Bildern. Jede Vorbereitung hat eine Höchstzeit.
 - **Weiterschauen:** Gesehene Fotos und die letzte Stelle bleiben gespeichert, wahlweise beginnt die Show von vorne.
-- **16 Stile, 32 Übergänge, 14 Fotoeffekte, 15 bewegte Stimmungen** und Tiefeneffekt. Die Stimmung der Bilder führt Regie.
+- **16 Stile, 36 Übergänge, 16 Fotoeffekte, 17 bewegte Stimmungen** und Tiefeneffekt. Die Stimmung der Bilder führt Regie.
 - **Filmmomente:** Apples `VideoAnalyzer` findet Höhepunkte in Videos, gezeigt werden nur kurze Ausschnitte.
 - **Orte:** 3D-Kartenflug zu neuen Orten und kleine Karte im Bild.
 - **KI-Texte auf dem Gerät:** Apple Intelligence oder Google Gemma 4 (LiteRT-LM, einmaliger Download von 2,5 GB), mit Namen oder „ihr“ und „euch“. Nennt ein Text etwas, das auf den Bildern nicht erkannt wurde, wird er verworfen.

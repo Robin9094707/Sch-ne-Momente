@@ -2,7 +2,11 @@ import Foundation
 
 /// Entscheidet für jedes Bild, ob es trotz ausgeblendeter Menschen gezeigt werden darf.
 /// Im Zweifel lautet die Antwort Nein.
-struct Veil: Sendable {
+struct Veil: Sendable, Equatable {
+    /// Bildschirmfotos, die iOS nicht selbst als solche kennt.
+    var screens: Set<String> = []
+    /// Bei „Nur echte Kamerabilder“ alles, was nachweislich echt ist.
+    var real: Set<String>?
     var isActive = false
     /// Bilder, auf denen eine ausgeblendete Person erkannt wurde.
     var blocked: Set<String> = []
@@ -15,6 +19,8 @@ struct Veil: Sendable {
 
     /// - Parameter faces: Zahl der sichtbaren Gesichter, `nil` = noch nicht untersucht.
     func allows(_ id: String, faces: Int?) -> Bool {
+        if screens.contains(id) { return false }
+        if let real, !real.contains(id) { return false }
         guard isActive else { return true }
         if blocked.contains(id) { return false }
         let count = known[id] ?? 0

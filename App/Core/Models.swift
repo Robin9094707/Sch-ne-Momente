@@ -174,6 +174,8 @@ enum Mood: String, Codable, Titled {
 enum Special: String, Codable, Titled {
     case compare, quiz, years, puzzle, numbers
     var id: String { rawValue }
+    /// So viele Folien liegen mindestens zwischen zwei gleichen Arten.
+    var distance: Int { switch self { case .quiz: 10; case .puzzle, .compare: 18; case .years: 50; case .numbers: 100 } }
     var title: String { switch self { case .compare: "Damals und heute"; case .quiz: "Quizfragen"; case .years: "Ein Mensch durch die Jahre"; case .puzzle: "Bilderrätsel"; case .numbers: "Eure Geschichte in Zahlen" } }
 }
 
@@ -278,7 +280,11 @@ struct ShowSettings: Codable, Equatable {
 
     var peopleSource = PeopleSource.auto
     var backgroundWork = true
-    var version = 6
+    var version = 7
+    /// Welche Bilder überhaupt vorkommen dürfen.
+    var realness = Realness.all
+    /// Von fast gleichen Bildern nur das schönste zeigen.
+    var skipSimilar = true
     var titles = true
     var specials: Set<Special> = Set(Special.allCases)
     var specialFrequency = Frequency.rare
@@ -347,6 +353,11 @@ struct ShowSettings: Codable, Equatable {
             if out.specials.isSuperset(of: [.compare, .quiz, .years]) { out.specials = fresh.specials }
             // Die Uhr am Fernseher hat jetzt ihren eigenen Platz.
             if out.showClock { out.tvClock = .topRight }
+        }
+        if (saved["version"] as? Int ?? 0) < 7 {
+            if out.transitions.count >= 32 { out.transitions = fresh.transitions }
+            if out.effects.count >= 14 { out.effects = fresh.effects }
+            if out.atmospheres.count >= 15 { out.atmospheres = fresh.atmospheres }
         }
         out.version = fresh.version
         return out
@@ -543,6 +554,8 @@ struct Quiz: Equatable {
     /// Bild hinter einer Titelkarte.
     var poster: UIImage?
     var picked: Int?
+    /// Gestalt der Folie „Durch die Jahre“.
+    var variant = 0
     /// Was auf den gezeigten Bildern erkannt wurde.
     @ObservationIgnored var tags: [String] = []
     var isRevealed = false
@@ -587,7 +600,8 @@ struct Quiz: Equatable {
         case .clip(let c): c.loops ? standard : max(3, c.range.duration.seconds)
         case .title(let t): t.isOpening ? 4.5 : 4
         case .quiz: max(standard, 13)
-        case .compare, .years: standard + 2
+        case .compare: standard + 2
+        case .years: max(standard + 3, Double(items.count) * 2.4 + 4)
         case .puzzle: max(standard + 4, 16)
         case .numbers: max(standard, 11)
         }

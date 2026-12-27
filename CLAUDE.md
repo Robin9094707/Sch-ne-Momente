@@ -24,8 +24,8 @@ iOS-27-App (SwiftUI, Swift 5 Modus, XcodeGen) zum Sideloaden. Was sie kann, steh
 
 ## Aufbau
 
-- `App/Core`: Regeln ohne Oberfläche. `AppModel` (Mitte von allem), `Veil` (wer gezeigt werden darf), `LayoutEngine`, `Search` (Satz zu Filter), `Meaning` (Schwellen der Beschreibungssuche), `Direction` (Übergänge, Effekte, Stimmung), `Models` (Einstellungen samt Migration, aktuell Version 6), `Dialog` (Platzhalter für unbekannte Menschen, Rückfragen), `Look` (Farbwelt, Glas, Bewegung, fertige Abende).
-- `App/Services`: `ShowEngine` (Regie und Vorrat), `Indexer`/`IndexCenter` (Analyse), `MeaningIndex` (CLIP und Vektoren), `SearchService`, `Muse` (tägliche Ideen), `PeopleStore`, `FilmMaker`, `AwayPlayer` (Film fürs Weiterlaufen ohne App), `Viewer` (Einzelbild, auch am Fernseher).
+- `App/Core`: Regeln ohne Oberfläche. `AppModel` (Mitte von allem), `Veil` (wer gezeigt werden darf), `LayoutEngine`, `Search` (Satz zu Filter), `Meaning` (Schwellen der Beschreibungssuche), `Direction` (Übergänge, Effekte, Stimmung), `Models` (Einstellungen samt Migration, aktuell Version 7), `Origin` (stammt ein Bild aus einer Kamera?), `Likeness` (fast gleiche Bilder, verbrauchte Bilder), `Dialog` (Platzhalter für unbekannte Menschen, Rückfragen), `Look` (Farbwelt, Glas, Bewegung, fertige Abende).
+- `App/Services`: `ShowEngine` (Regie und Vorrat), `Indexer`/`IndexCenter` (Analyse), `MeaningIndex` (CLIP und Vektoren), `SearchService`, `Muse` (tägliche Ideen), `OriginStore` (Herkunft aller Bilder), `PeopleStore`, `FilmMaker`, `AwayPlayer` (Film fürs Weiterlaufen ohne App), `Viewer` (Einzelbild, auch am Fernseher).
 - `App/Views`: `Glass` (alles Glas läuft über `pane` und `glassButton`, nie `glassEffect` direkt), `AskViews`, `Stage` (Folien und Fernsehbild), `Transitions`, `PlayerView` (Steuerung und Fernbedienung), `WishView` (Momente aus Worten, Gesichter antippen), `Showcase`, `HomeView`, `SettingsView`.
 
 ## Stolperfallen
@@ -41,6 +41,7 @@ iOS-27-App (SwiftUI, Swift 5 Modus, XcodeGen) zum Sideloaden. Was sie kann, steh
 
 ## Stand
 
+- **5.1.0**: „Nur echte Kamerabilder“, fast gleiche Bilder nur einmal, besondere Folien ohne Wiederholungen (`composeSpecial`, `Spent`), neue Folie „Durch die Jahre“ in drei Gestalten (`YearsStage`), 4 Übergänge, 2 Stimmungen, 2 Fotoeffekte.
 - **5.0.1**: Fächer bleibt im Bild, im Ring verdeckt kein Kreis den großen.
 - **5.0.0** (Build 23, alle 40 Tests bestanden, Bilder angesehen): Glasstärke, Leistungsstufen, Platzhalter und Rückfragen, tägliche Ideen, neue Stile, Übergänge, Stimmungen und Abende, eigene Seite für das Fernsehbild.
 

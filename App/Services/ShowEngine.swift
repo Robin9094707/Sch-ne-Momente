@@ -20,9 +20,10 @@ import SwiftUI
             settings.save()
             music.apply(live)
             Look.shared.follow(settings)
+            if settings.realness != oldValue.realness { onRealness?() }
             guard isActive else { return }
             if settings.photosPerCollage != oldValue.photosPerCollage || settings.styles != oldValue.styles || settings.effects != oldValue.effects || settings.effectFrequency != oldValue.effectFrequency || settings.atmospheres != oldValue.atmospheres || settings.atmosphere != oldValue.atmosphere { discardStock() }
-            if settings.order != oldValue.order || settings.fromYear != oldValue.fromYear || settings.toYear != oldValue.toYear || settings.videos != oldValue.videos { Task { await arrange(); discardStock() } }
+            if settings.order != oldValue.order || settings.fromYear != oldValue.fromYear || settings.toYear != oldValue.toYear || settings.videos != oldValue.videos || settings.skipSimilar != oldValue.skipSimilar { Task { await arrange(); discardStock() } }
         }
     }
     /// Fertiger Abend, der die eigenen Einstellungen nur überlagert.
@@ -58,7 +59,9 @@ import SwiftUI
     /// Ausgeblendete Menschen: Was hier abgelehnt wird, kommt nie auf die Bühne.
     @ObservationIgnored var isAllowed: (PHAsset) -> Bool = { _ in true }
     @ObservationIgnored var knownNames: () -> [String] = { [] }
-    @ObservationIgnored var portraitPhotos: () async -> (name: String, assets: [PHAsset])? = { nil }
+    /// Bilder eines bekannten Menschen allein, möglichst nicht von den genannten.
+    @ObservationIgnored var portraitPhotos: (Set<String>) async -> (id: String, name: String, assets: [PHAsset])? = { _ in nil }
+    @ObservationIgnored var onRealness: (() -> Void)?
     @ObservationIgnored var placeNames: () -> [String] = { [] }
     @ObservationIgnored var facts: () -> [Fact] = { [] }
     @ObservationIgnored var namesOn: ([PHAsset]) async -> [String] = { _ in [] }
@@ -100,7 +103,15 @@ import SwiftUI
     private var samples: [SlideItem] = []
     #endif
     private var sinceSpecial = 0
-    private var lastNumbers = -100
+    /// Wann welche besondere Folie zuletzt kam und welche Bilder darauf schon zu sehen waren.
+    private var lastSpecial: [Special: Int] = [:]
+    private var spent = Spent.load()
+    private var lastPeople: [String] = []
+    private var lastVariant = -1
+    /// Schwächere Fassungen fast gleicher Bilder. Sie bleiben in dieser Show weg.
+    private var doubles: Set<String> = []
+    private var doublesFor = -1
+    private var recent: [(date: Date?, vector: [Float])] = []
     private var lastDate: Date?
 
     init(index: IndexCenter) { self.index = index }
@@ -115,7 +126,7 @@ import SwiftUI
         isActive = true; isPaused = false; problem = nil; sinceVideo = 3; lastPlace = nil; lastDate = nil; hasPhotos = false; sinceSpecial = 0; score = (0, 0); endsAt = timer; current = previous
         pool = assets; clipFilter = clips
         resuming = new.last
-        session = new; act = 0; actStarted = .now; lastNumbers = -100
+        session = new; act = 0; actStarted = .now; doubles = []; doublesFor = -1
         session?.total = eligible().count
         sessions.update(session!)
         if wasPlaying { music.apply(live) } else { music.start(live) }
@@ -236,6 +247,7 @@ import SwiftUI
         let live = self.live
         return (list ?? pool).filter { a in
             if sessions.blocked.contains(a.localIdentifier) || !isAllowed(a) { return false }
+            if live.skipSimilar, doubles.contains(a.localIdentifier) { return false }
             if live.fromYear > 0 || live.toYear > 0 {
                 guard let d = a.creationDate else { return false }
                 let y = Calendar.current.component(.year, from: d)
@@ -254,6 +266,7 @@ import SwiftUI
     }
 
     private func arrange() async {
+        await findDoubles()
         let all = eligible()
         session?.total = all.count
         let seen = session?.seen ?? []
@@ -272,6 +285,40 @@ import SwiftUI
             resuming = []
             if !again.isEmpty { moments.insert(again, at: 0) }
         }
+    }
+
+    /// Aus jeder Serie fast gleicher Bilder bleibt nur das schönste übrig.
+    private func findDoubles() async {
+        guard live.skipSimilar, doublesFor != pool.count else { return }
+        let size = pool.count, insights = index.insights
+        let shots = pool.filter { $0.mediaType == .image }.map { a in Likeness.Shot(id: a.localIdentifier, date: a.creationDate, score: (insights[a.localIdentifier]?.score ?? 0) + (a.isFavorite ? 1 : 0)) }
+        let found = await Task.detached { Likeness.doubles(shots) { VectorStore.shared.vector($0) } }.value
+        guard pool.count == size else { return }
+        doubles = found; doublesFor = size
+    }
+
+    /// Trennt aus einer Auswahl, was einem anderen oder einem gerade gezeigten Bild zu ähnlich ist.
+    private func distinct(_ order: [Int], _ list: [PHAsset]) -> (keep: [Int], twins: [Int]) {
+        guard live.skipSimilar else { return (order, []) }
+        var keep: [Int] = [], twins: [Int] = [], taken = recent
+        for i in order {
+            guard let v = VectorStore.shared.vector(list[i].localIdentifier) else { keep.append(i); continue }
+            let date = list[i].creationDate
+            let isTwin = taken.contains { t in
+                let apart: TimeInterval = if let date, let other = t.date { date.timeIntervalSince(other) } else { .infinity }
+                return Likeness.isTwin(v, t.vector, apart: apart)
+            }
+            if isTwin { twins.append(i) } else { keep.append(i); taken.append((date, v)) }
+        }
+        // Lieber ein ähnliches Bild als gar keines.
+        if keep.isEmpty, let first = twins.first { keep = [first]; twins.removeFirst() }
+        return (keep, twins)
+    }
+
+    private func remember(_ list: [PHAsset]) {
+        guard live.skipSimilar else { return }
+        for a in list { if let v = VectorStore.shared.vector(a.localIdentifier) { recent.append((date: a.creationDate, vector: v)) } }
+        if recent.count > 60 { recent.removeFirst(recent.count - 60) }
     }
 
     private func produce() async {
@@ -456,17 +503,18 @@ import SwiftUI
         }
         var chosen = judged.keys.sorted { (rank($0), -$0) > (rank($1), -$1) }
         if live.skipDocuments { let good = chosen.filter { judged[$0]?.0.isDocument != true }; if !good.isEmpty { chosen = good } }
+        let sorted = distinct(chosen, candidates); chosen = sorted.keep
         count = min(count, chosen.count)
         guard count > 0 else { return [] }
         // Live-Fotos bekommen immer wieder ihren eigenen Auftritt, die übrigen Bilder kommen gleich danach.
         sinceLive += 1
         if live.livePhotos, !isFirst, live.photosPerCollage <= 1 || isLiveShow, isLiveShow || (live.liveAmount != .off && sinceLive >= live.liveAmount.spacing), let i = chosen.first(where: { candidates[$0].mediaSubtypes.contains(.photoLive) }) {
-            let later = candidates.enumerated().filter { $0.offset != i }.map(\.element)
+            let later = candidates.enumerated().filter { $0.offset != i && !sorted.twins.contains($0.offset) }.map(\.element)
             if !later.isEmpty { later.forEach { queued.remove($0.localIdentifier) }; moments.insert(later, at: 0) }
             chosen = [i]; count = 1; sinceLive = 0
         }
         // Was aussortiert wurde, gilt als erledigt und kommt erst in der nächsten Runde wieder.
-        let dropped = chosen.dropFirst(count).map { candidates[$0].localIdentifier }
+        let dropped = (chosen.dropFirst(count) + sorted.twins).map { candidates[$0].localIdentifier }
         chosen = Array(chosen.prefix(count)).sorted()
 
         // 2. Gewinner in Bildschirmauflösung laden.
@@ -495,6 +543,7 @@ import SwiftUI
             items.append(SlideItem(asset: candidates[i], image: image, focus: judged[i]?.0.focus, faces: boxes ?? []))
         }
         guard !items.isEmpty else { return [] }
+        remember(items.map(\.asset))
         let style = sinceLive == 0 && items.count == 1 ? .hero : pickStyle(items)
         async let backdrop = PhotoAnalyzer.backdrop(lead.1)
         let cutout = style == .hero && live.depth && !isFirst && !Self.isLight ? await PhotoAnalyzer.cutout(items[0].image) : nil
@@ -510,7 +559,7 @@ import SwiftUI
         lastDate = date
         out.append(await alive(slide) ?? slide)
         sinceSpecial += 1
-        if !isFirst, live.specialFrequency != .off, sinceSpecial >= (program == .quiz ? 1 : live.specialFrequency.spacing), let s = await composeSpecial() { out.append(s); sinceSpecial = 0 }
+        if !isFirst, live.specialFrequency != .off, sinceSpecial >= (program == .quiz ? 1 : live.specialFrequency.spacing), let s = await specialInTime() { out.append(s); sinceSpecial = 0 }
         return out
     }
 
@@ -535,20 +584,50 @@ import SwiftUI
         return out
     }
 
-    private func composeSpecial() async -> Slide? {
-        switch live.specials.randomElement() {
-        case .compare: await composeCompare()
-        case .quiz: await composeQuiz()
-        case .years: await composeYears()
-        case .puzzle: await composePuzzle()
-        case .numbers: await composeNumbers()
-        case nil: nil
+    /// Dauert eine besondere Folie zu lange, geht es ohne sie weiter.
+    private func specialInTime() async -> Slide? {
+        await withCheckedContinuation { c in
+            let once = Once(c)
+            let work = Task { once.resume(await composeSpecial()) }
+            Task { try? await Task.sleep(for: .seconds(18)); if once.isOpen { work.cancel(); once.resume(nil) } }
         }
+    }
+
+    /// Jede Art hat ihren Mindestabstand, und jedes Bild kommt nur einmal in vielen Wochen auf eine besondere Folie.
+    private func composeSpecial() async -> Slide? {
+        let ripe = live.specials.filter { shown - (lastSpecial[$0] ?? -1000) >= (program == .quiz && $0 == .quiz ? 1 : $0.distance) }
+        for kind in ripe.shuffled() {
+            guard !Task.isCancelled else { return nil }
+            let slide = switch kind {
+            case .compare: await composeCompare()
+            case .quiz: await composeQuiz()
+            case .years: await composeYears()
+            case .puzzle: await composePuzzle()
+            case .numbers: composeNumbers()
+            }
+            guard let slide, !Task.isCancelled else { continue }
+            lastSpecial[kind] = shown
+            let ids = slide.items.map(\.id)
+            if !ids.isEmpty { spent.add(ids); spent.save(); remember(slide.items.map(\.asset)) }
+            // Gleich danach soll dasselbe Bild nicht noch einmal in einer Collage stehen.
+            queued.formUnion(ids)
+            moments = moments.map { $0.filter { !ids.contains($0.localIdentifier) } }.filter { !$0.isEmpty }
+            return slide
+        }
+        return nil
+    }
+
+    /// Was für besondere Folien noch unverbraucht ist.
+    private func isFresh() -> (PHAsset) -> Bool {
+        let busy = Set(lately.prefix(40).map(\.localIdentifier) + ready.flatMap(\.items).map(\.id)), spent = self.spent, now = Date.now
+        // Am Quizabend dürfen Bilder nach einer Weile wiederkommen, sonst gingen die Fragen aus.
+        let isQuiz = program == .quiz
+        return { !busy.contains($0.localIdentifier) && (isQuiz || spent.isFresh($0.localIdentifier, now: now)) }
     }
 
     /// Ein Bild, das sich erst nach und nach zeigt.
     private func composePuzzle() async -> Slide? {
-        let photos = some { $0.mediaType == .image }, nice = photos.filter { (index.insights[$0.localIdentifier]?.score ?? 0) > 0.2 }
+        let fresh = isFresh(), photos = some { $0.mediaType == .image && fresh($0) }, nice = photos.filter { (index.insights[$0.localIdentifier]?.score ?? 0) > 0.2 }
         guard let asset = (nice.isEmpty ? photos : nice).randomElement(), let r = await ImageLoader.shared.load(asset, maxPixel: max(canvas.width, canvas.height) * 0.9, timeout: 8) else { return nil }
         let insight = index.insights[asset.localIdentifier]
         return Slide(content: .puzzle((insight?.faces ?? 0) > 0 ? "Wer versteckt sich hier?" : "Erkennt ihr den Moment?"), items: [SlideItem(asset: asset, image: r.image, focus: insight?.focus, faces: insight?.boxes ?? [])],
@@ -556,10 +635,9 @@ import SwiftUI
     }
 
     /// Höchstens alle hundert Folien, sonst wird es langweilig.
-    private func composeNumbers() async -> Slide? {
+    private func composeNumbers() -> Slide? {
         let list = facts()
-        guard shown - lastNumbers >= 100, list.count >= 3 else { return nil }
-        lastNumbers = shown
+        guard list.count >= 3 else { return nil }
         return Slide(content: .numbers(list), backdrop: current?.backdrop, tone: current?.tone ?? Tone(), showsInfo: false, mood: .nostalgic)
     }
 
@@ -569,33 +647,54 @@ import SwiftUI
         return eligible((0..<2500).map { _ in pool[Int.random(in: pool.indices)] }).filter(fits)
     }
 
-    /// Ein Gesicht in mehreren Jahren nebeneinander.
+    /// Ein Mensch durch die Jahre: jedes Mal andere Jahre und andere Bilder, vorher auf Tauglichkeit geprüft.
     private func composeYears() async -> Slide? {
-        guard let found = await portraitPhotos() else { return nil }
-        let by = Dictionary(grouping: found.assets) { Calendar.current.component(.year, from: $0.creationDate!) }, years = by.keys.sorted()
-        guard years.count >= 3 else { return nil }
-        let count = min(5, years.count), picked = (0..<count).map { years[$0 * (years.count - 1) / (count - 1)] }
-        var items: [SlideItem] = [], labels: [String] = []
-        for y in picked {
-            for a in by[y]!.sorted(by: { (index.insights[$0.localIdentifier]?.score ?? 0) > (index.insights[$1.localIdentifier]?.score ?? 0) }).prefix(2) {
-                if let face = await face(a) { items.append(SlideItem(asset: a, image: face, focus: nil)); labels.append(String(y)); break }
-            }
+        guard let found = await portraitPhotos(Set(lastPeople.suffix(3))) else { return nil }
+        let fresh = isFresh(), insights = index.insights, calendar = Calendar.current
+        let good = found.assets.filter { fresh($0) && isAllowed($0) && !sessions.blocked.contains($0.localIdentifier) && insights[$0.localIdentifier]?.isDocument != true }
+        let by = Dictionary(grouping: good) { calendar.component(.year, from: $0.creationDate!) }, all = by.keys.sorted()
+        guard all.count >= 3, all.last! - all.first! >= 2 else { return nil }
+        var random = SystemRandomNumberGenerator()
+        let years = YearPicker.pick(all, count: 6, using: &random)
+        let choices = years.map { y in
+            by[y]!.map { ($0, (insights[$0.localIdentifier]?.score ?? 0) + Float.random(in: 0...0.7)) }.sorted { $0.1 > $1.1 }.prefix(4).map(\.0)
         }
-        guard items.count >= 3 else { return nil }
+        let faces = await withTaskGroup(of: (Int, PHAsset, UIImage)?.self) { group in
+            for (i, list) in choices.enumerated() { group.addTask { await Self.bestFace(list).map { (i, $0.0, $0.1) } } }
+            return await group.reduce(into: [Int: (PHAsset, UIImage)]()) { if let r = $1 { $0[r.0] = (r.1, r.2) } }
+        }
+        var items: [SlideItem] = [], labels: [String] = [], vectors: [[Float]] = []
+        for (i, y) in years.enumerated() {
+            guard let (a, image) = faces[i] else { continue }
+            if let v = VectorStore.shared.vector(a.localIdentifier) { if vectors.contains(where: { Likeness.cosine($0, v) > 0.92 }) { continue }; vectors.append(v) }
+            items.append(SlideItem(asset: a, image: image, focus: nil)); labels.append(String(y))
+        }
+        guard items.count >= 3, let from = labels.first, let to = labels.last, from != to else { return nil }
+        lastPeople = (lastPeople + [found.id]).suffix(6)
         let title = found.name.isEmpty ? "Durch die Jahre" : found.name
         let slide = Slide(content: .years(title, labels), items: items, backdrop: await PhotoAnalyzer.backdrop(items.last!.image), showsInfo: false, mood: .nostalgic)
-        slide.info.title = title; slide.info.subtitle = "Durch die Jahre"
+        slide.variant = (0..<3).filter { $0 != lastVariant }.randomElement()!
+        lastVariant = slide.variant
+        slide.info.title = title; slide.info.subtitle = "\(from) bis \(to)"
         return slide
     }
 
-    /// Quadratischer Ausschnitt um das einzige Gesicht, `nil` wenn keines gefunden wird.
-    private func face(_ a: PHAsset) async -> UIImage? {
-        guard let r = await ImageLoader.shared.load(a, maxPixel: 1800, timeout: 8), let p = await PhotoAnalyzer.portrait(r.image, hint: .zero), abs(p.size.width - p.size.height) < 2, p.size.width >= 160 else { return nil }
-        return p
+    /// Das gelungenste Porträt aus einer Handvoll: scharf, zur Kamera gewandt und wirklich nur ein Mensch.
+    nonisolated private static func bestFace(_ list: [PHAsset]) async -> (PHAsset, UIImage)? {
+        var best: (asset: PHAsset, quality: Float)?
+        for a in list {
+            guard !Task.isCancelled else { return nil }
+            guard let small = await ImageLoader.shared.load(a, maxPixel: 900, timeout: 3.5), let q = await PhotoAnalyzer.faceQuality(small.image) else { continue }
+            if q > best?.quality ?? 0.25 { best = (a, q) }
+            if q > 0.55 { break }
+        }
+        guard let best, let r = await ImageLoader.shared.load(best.asset, maxPixel: 1800, timeout: 6), let p = await PhotoAnalyzer.portrait(r.image, hint: .zero), abs(p.size.width - p.size.height) < 2, p.size.width >= 220 else { return nil }
+        return (best.asset, p)
     }
 
     private func composeWho() async -> Slide? {
-        guard let found = await portraitPhotos(), !found.name.isEmpty, let a = found.assets.randomElement(), let face = await face(a) else { return nil }
+        let fresh = isFresh()
+        guard let found = await portraitPhotos([]), !found.name.isEmpty, let (a, face) = await Self.bestFace(Array(found.assets.filter(fresh).shuffled().prefix(3))) else { return nil }
         var random = SystemRandomNumberGenerator()
         guard let quiz = Quiz.place(found.name, others: knownNames(), question: "Wer ist das?", using: &random) else { return nil }
         let slide = Slide(content: .quiz(quiz), items: [SlideItem(asset: a, image: face, focus: nil)], backdrop: await PhotoAnalyzer.backdrop(face), showsInfo: false, date: a.creationDate, mood: .joyful)
@@ -605,7 +704,7 @@ import SwiftUI
 
     private func composeQuiz() async -> Slide? {
         if Int.random(in: 0..<3) == 0, let who = await composeWho() { return who }
-        let photos = some { $0.mediaType == .image && $0.creationDate != nil }
+        let fresh = isFresh(), photos = some { $0.mediaType == .image && $0.creationDate != nil && fresh($0) }
         let nice = photos.filter { (index.insights[$0.localIdentifier]?.score ?? 0) > 0.2 }
         guard let asset = (nice.isEmpty ? photos : nice).randomElement(), let date = asset.creationDate, let r = await ImageLoader.shared.load(asset, maxPixel: max(canvas.width, canvas.height) * 0.9, timeout: 8) else { return nil }
         var random = SystemRandomNumberGenerator(), quiz = Quiz.year(Calendar.current.component(.year, from: date), now: Calendar.current.component(.year, from: .now), using: &random)
@@ -617,12 +716,12 @@ import SwiftUI
 
     /// Dieselben Menschen oder derselbe Ort, Jahre später.
     private func composeCompare() async -> Slide? {
-        let photos = some { $0.mediaType == .image && $0.creationDate != nil }.shuffled()
+        let fresh = isFresh(), photos = some { $0.mediaType == .image && $0.creationDate != nil && fresh($0) }.shuffled()
         let year = { (a: PHAsset) in Calendar.current.component(.year, from: a.creationDate!) }
         var pair: (PHAsset, PHAsset)?
         if case .people(let ids, _, _)? = session?.source, ids.count == 1 {
             let faces = photos.filter { (1...3).contains(index.insights[$0.localIdentifier]?.faces ?? 0) }
-            if let old = faces.min(by: { year($0) < year($1) }), let late = faces.first(where: { year($0) - year(old) >= 3 }), let early = faces.first(where: { year(late) - year($0) >= 3 }) { pair = (early, late) }
+            if let old = faces.first(where: { a in faces.contains { year($0) - year(a) >= 3 } }), let late = faces.first(where: { year($0) - year(old) >= 3 }), let early = faces.first(where: { year(late) - year($0) >= 3 }) { pair = (early, late) }
         } else {
             for a in photos.prefix(60) {
                 guard let l = a.location else { continue }
@@ -745,10 +844,10 @@ extension ShowEngine {
         let title = Slide(content: .title(TitleCard(title: "Barcelona", subtitle: "Juni 2021", isOpening: true)), showsInfo: false); title.poster = items[0].image
         let quiz = Slide(content: .quiz(Quiz(question: "Wo war das?", options: ["Hamburg", "Barcelona", "München"], answer: 1)), items: [items[0]], showsInfo: false); quiz.isRevealed = true; quiz.picked = 1
         let compare = Slide(content: .compare("2012", "2020"), items: Array(items.prefix(2)), showsInfo: false); compare.info.title = "Damals und heute"; compare.info.subtitle = "Barcelona, Spanien"
-        let years = Slide(content: .years("Beispiel", ["2009", "2014", "2018", "2021"]), items: Array(items.prefix(4)), showsInfo: false)
+        let years = (0..<3).map { v in let s = Slide(content: .years("Beispiel", ["2009", "2014", "2018", "2021", "2025"]), items: Array(items.prefix(5)), showsInfo: false); s.variant = v; s.info.subtitle = "2009 bis 2025"; return s }
         let puzzle = Slide(content: .puzzle("Erkennt ihr den Moment?"), items: [items[1]], showsInfo: false); puzzle.info.title = "Barcelona, Spanien"; puzzle.info.subtitle = "Juni 2021"
         let numbers = Slide(content: .numbers([Fact(value: 12_480, label: "Bilder"), Fact(value: 37, label: "Orte"), Fact(value: 2009, label: "seit")]), showsInfo: false)
-        return [("raetsel", puzzle), ("zahlen", numbers), ("titel", title), ("quiz", quiz), ("vergleich", compare), ("jahre", years)]
+        return [("raetsel", puzzle), ("zahlen", numbers), ("titel", title), ("quiz", quiz), ("vergleich", compare), ("jahre1", years[0]), ("jahre2", years[1]), ("jahre3", years[2])]
     }
 
     /// Zeigt gezielt einen Kartenflug oder einen Videoausschnitt.
@@ -766,7 +865,7 @@ extension ShowEngine {
     /// Rendert jeden Stil in Fernsehauflösung – zur Sichtprüfung im CI.
     func renderSamples(_ assets: [PHAsset], to folder: URL) async {
         pool = assets; isActive = true
-        settings.order = .random; settings.specialFrequency = .off
+        settings.order = .random; settings.specialFrequency = .off; settings.skipSimilar = false
         var log: [String] = []
         for style in CollageStyle.allCases {
             settings.styles = [style]

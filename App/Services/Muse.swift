@@ -40,7 +40,7 @@ import SwiftUI
         task = Task { await run(model, now); if !Task.isCancelled { task = nil } }
     }
 
-    private static func key(_ model: AppModel) -> String { model.people.hidden.keys.sorted().joined(separator: ",") + (model.people.isStrict ? "!" : "") }
+    private static func key(_ model: AppModel) -> String { model.people.hidden.keys.sorted().joined(separator: ",") + (model.people.isStrict ? "!" : "") + model.show.settings.realness.rawValue }
     private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(Saved(day: day, hidden: hidden, ideas: ideas)), forKey: "ideen") }
 
     private func run(_ model: AppModel, _ now: Int) async {

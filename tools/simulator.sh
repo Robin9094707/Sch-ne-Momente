@@ -26,7 +26,8 @@ grep -q "Modell true" "$F/bedeutung" && ! grep -q "Modell fehlt" "$F/bedeutung" 
 run -wunsch 'Schöne Momente mit bunten Hügeln'; sleep 12; shot 1-wunsch; stop
 run -wunsch 'Schöne Momente'; sleep 9; shot 1-rueckfrage; stop
 run -leute -wunsch 'Ich und meine Mama im Sommer, ganz ruhig'; sleep 11; shot 1-platzhalter; stop
-for p in fernseher aussehen; do run -tab settings -seite $p; sleep 9; shot 1-einstellung-$p; stop; done
+run -echt; for i in $(seq 90); do [ -e "$F/echt" ] && break; sleep 1; done; cat "$F/echt"; echo; stop; grep -q "falsch 0" "$F/echt" || { echo "error: Echtheit geht nicht"; BAD=1; }
+for p in fernseher aussehen bilder; do run -tab settings -seite $p; sleep 9; shot 1-einstellung-$p; stop; done
 run -schmuck -tvlauf -autostart spotlight 3; sleep 10; for i in 1 2 3 4; do sleep 2; shot 7-schmuck-$i; done; stop
 run -betrachter; sleep 7; shot 8-tv-video; sleep 7; shot 8-tv-foto; stop
 run -gesichter -autostart mosaic 3; sleep 14; shot 6-gesichter; stop

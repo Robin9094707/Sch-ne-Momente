@@ -157,7 +157,7 @@ final class UpdateTests: XCTestCase {
     @MainActor func testTransitionsEndFullyCovered() throws {
         for size in [CGSize(width: 90, height: 196), CGSize(width: 192, height: 108)] {
             for kind in SlideTransition.allCases {
-                for p in [0.991, 0.999, 1.0] where p > 0.995 || [.honeycomb, .brush, .ink, .shutter, .snowfall, .burst, .spiral, .wave].contains(kind) {
+                for p in [0.991, 0.999, 1.0] where p > 0.995 || [.honeycomb, .brush, .ink, .shutter, .snowfall, .burst, .spiral, .wave, .ripple, .blossom, .keys].contains(kind) {
                     let r = ImageRenderer(content: ZStack { Color.black; Color.white.modifier(Reveal(p: p, kind: kind)) }.frame(width: size.width, height: size.height))
                     r.scale = 1
                     let cg = try XCTUnwrap(r.cgImage), w = cg.width, h = cg.height
@@ -213,6 +213,33 @@ final class UpdateTests: XCTestCase {
         for (text, _) in Muse.drafts(people: ["Anna", "Ben"], places: ["Rom"], years: [2024], topics: [.beach, .snow]) {
             let f = SearchParser.parse(text, people: [("1", "Anna"), ("2", "Ben")], places: [("r", "Rom, Italien")]); XCTAssertFalse(f.isEmpty, text); XCTAssertTrue(f.slots.isEmpty && f.unknown.isEmpty, text)
         }
+    }
+
+    func testOnlyRealPhotosCount() {
+        func kind(_ name: String, special: Bool = false, video: Bool = false, _ w: Int = 4032, _ h: Int = 3024, place: Bool = false, make: String? = nil) -> PhotoOrigin { .guess(.init(name: name, isSpecial: special, isVideo: video, width: w, height: h, hasPlace: place, make: make)) }
+        XCTAssertEqual(kind("IMG_1234.HEIC"), .iphone); XCTAssertEqual(kind("IMG_1234.JPG", make: "Apple"), .iphone); XCTAssertEqual(kind("x.jpg", special: true), .iphone)
+        XCTAssertEqual(kind("DSC01234.JPG"), .camera); XCTAssertEqual(kind("IMG_9999.JPG", make: "Canon"), .camera); XCTAssertEqual(kind("IMG_1234.JPG", place: true), .camera)
+        XCTAssertEqual(kind("IMG_1234.JPG", 1200, 1600, make: ""), .other, "Aus WhatsApp gespeichert"); XCTAssertEqual(kind("IMG-20230101-WA0001.jpg"), .other); XCTAssertEqual(kind("IMG_1234.JPG"), .unsure)
+        XCTAssertEqual(kind("IMG_1234.PNG", 1206, 2622), .screen); XCTAssertEqual(kind("IMG_1234.JPG", 1206, 2622, make: ""), .screen); XCTAssertEqual(kind("RPReplay_Final123.mp4", video: true), .screen); XCTAssertEqual(kind("IMG_1234.JPG", 1206, 2622, make: "Apple"), .iphone)
+        XCTAssertTrue(PhotoOrigin.other.fits(.all)); XCTAssertFalse(PhotoOrigin.screen.fits(.all)); XCTAssertFalse(PhotoOrigin.unsure.fits(.camera)); XCTAssertFalse(PhotoOrigin.camera.fits(.iphone))
+        var v = Veil(); v.screens = ["s"]; XCTAssertFalse(v.allows("s", faces: nil)); XCTAssertTrue(v.allows("a", faces: nil))
+        v.real = ["a"]; XCTAssertTrue(v.allows("a", faces: nil)); XCTAssertFalse(v.allows("b", faces: nil))
+    }
+
+    func testTwinsAndRepeatsAreLeftOut() {
+        let start = day(2024, 5, 1), v: [String: [Float]] = ["a": [1, 0, 0], "b": [0.99, 0.1, 0], "c": [0, 1, 0], "d": [0.95, 0.25, 0]]
+        func shot(_ id: String, _ after: Double, _ score: Float) -> Likeness.Shot { .init(id: id, date: start.addingTimeInterval(after), score: score) }
+        XCTAssertEqual(Likeness.doubles([shot("a", 0, 0.2), shot("b", 30, 0.9), shot("c", 60, 0.1)]) { v[$0] }, ["a"], "Das schönere bleibt")
+        XCTAssertEqual(Likeness.doubles([shot("a", 0, 0.2), shot("b", 4000, 0.9)]) { v[$0] }, [], "Stunden später ist es ein neuer Moment")
+        XCTAssertEqual(Likeness.doubles([shot("x", 0, 0.5), shot("y", 1, 0.2)]) { _ in nil }, ["y"], "Serienbild auch ohne Beschreibung")
+        XCTAssertTrue(Likeness.isTwin(v["a"]!, v["b"]!, apart: .infinity)); XCTAssertFalse(Likeness.isTwin(v["a"]!, v["d"]!, apart: .infinity)); XCTAssertEqual(Likeness.cosine([0, 0], [0, 0]), 0)
+        var spent = Spent(); spent.add(["a"], now: start); XCTAssertFalse(spent.isFresh("a", now: start.addingTimeInterval(86400 * 30))); XCTAssertTrue(spent.isFresh("a", now: start.addingTimeInterval(86400 * 46))); XCTAssertTrue(spent.isFresh("b", now: start))
+        var r = SeededRandom(4), seen: Set<[Int]> = []
+        for _ in 0..<20 { let p = YearPicker.pick(Array(2008...2025), count: 6, using: &r); XCTAssertEqual(p.count, 6); XCTAssertEqual(p, Array(Set(p)).sorted()); seen.insert(p) }
+        XCTAssertGreaterThan(seen.count, 15, "Jedes Mal eine andere Auswahl"); XCTAssertEqual(YearPicker.pick([2020, 2021], count: 6, using: &r), [2020, 2021])
+        XCTAssertGreaterThanOrEqual(Special.years.distance, 50)
+        var old = ShowSettings(); old.version = 6; old.transitions = Set(SlideTransition.allCases.prefix(32)); old.atmospheres = Set(Atmosphere.allCases.prefix(15)); old.effects = Set(PhotoEffect.allCases.prefix(14))
+        let s = ShowSettings.decode(try! JSONEncoder().encode(old)); XCTAssertEqual(s.transitions, Set(SlideTransition.allCases)); XCTAssertEqual(s.atmospheres, Set(Atmosphere.allCases)); XCTAssertEqual(s.effects, Set(PhotoEffect.allCases))
     }
 
     func testVersionFiveBringsNewThings() {

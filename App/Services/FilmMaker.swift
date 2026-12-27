@@ -27,7 +27,15 @@ import SwiftUI
         let photos = assets.filter { $0.mediaType == .image && insights[$0.localIdentifier]?.isDocument != true }.sorted { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
         guard photos.count > count, count > 0 else { return photos }
         func score(_ a: PHAsset) -> Float { (insights[a.localIdentifier]?.score ?? 0) + (a.isFavorite ? 0.7 : 0) }
-        return (0..<count).compactMap { i in photos[(i * photos.count / count)..<((i + 1) * photos.count / count)].max { score($0) < score($1) } }
+        let best = (0..<count).compactMap { i in photos[(i * photos.count / count)..<((i + 1) * photos.count / count)].max { score($0) < score($1) } }
+        // Zwei fast gleiche Bilder hintereinander wirken wie ein Hänger.
+        var out: [PHAsset] = [], last: [Float]?
+        for a in best {
+            let v = VectorStore.shared.vector(a.localIdentifier)
+            if let v, let last, Likeness.cosine(v, last) > 0.95 { continue }
+            out.append(a); last = v ?? last
+        }
+        return out
     }
 
     private func make(title: String, subtitle: String, assets: [PHAsset], insights: [String: Insight], settings: ShowSettings, count: Int, music: Track) async throws -> URL {

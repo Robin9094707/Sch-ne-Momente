@@ -66,6 +66,7 @@ struct Reveal: ViewModifier, Animatable {
                 }
             }
         case .star: content.mask { GeometryReader { g in Image(systemName: "star.fill").resizable().rotationEffect(.degrees(q * 70)).frame(width: hypot(g.size.width, g.size.height) * 3.2 * p * p, height: hypot(g.size.width, g.size.height) * 3.2 * p * p).position(x: g.size.width / 2, y: g.size.height / 2) } }
+        case .tilt: content.rotation3DEffect(.degrees(q * 80), axis: (1, 0, 0), anchor: .bottom, perspective: 0.4).opacity(min(1, p * 3))
         case .swing: content.rotationEffect(.degrees(q * -14), anchor: .top).scaleEffect(1 + q * 0.3).opacity(min(1, p * 2.2))
         case .rise: content.scaleEffect(1 - q * 0.08).visualEffect { v, g in v.offset(y: g.size.height * q) }.shadow(color: .black.opacity(0.5 * q), radius: 40)
         case .prism: content.hueRotation(.degrees(q * 150)).saturation(1 + q * 1.2).blur(radius: q * 14).scaleEffect(1 + q * 0.12).opacity(min(1, p * 1.8))
@@ -73,7 +74,7 @@ struct Reveal: ViewModifier, Animatable {
         case .flash:
             // Der Wechsel geschieht im hellsten Augenblick, davor bleibt das alte Bild sichtbar.
             content.opacity(p < 0.35 ? 0 : 1).overlay { Color(red: 1, green: 0.98, blue: 0.94).opacity(p < 0.35 ? max(0, p) / 0.35 : max(0, 1 - p) / 0.65) }
-        case .honeycomb, .brush, .ink, .shutter, .snowfall, .burst, .spiral, .wave, .clouds:
+        case .honeycomb, .brush, .ink, .shutter, .snowfall, .burst, .spiral, .wave, .clouds, .ripple, .blossom, .keys:
             content.mask { Canvas { c, size in PaintedMask.draw(kind, &c, size, p) } }
         case .tiles:
             content.mask {
@@ -125,6 +126,25 @@ private enum PaintedMask {
                 shape.addEllipse(in: CGRect(x: m.x - r, y: m.y - r * 0.92, width: r * 2, height: r * 1.84))
             }
             let r = diagonal * 0.52 * pow(part(0.3, 0.68), 1.4); shape.addEllipse(in: CGRect(x: middle.x - r, y: middle.y - r, width: r * 2, height: r * 2))
+        case .ripple:
+            // Ringe breiten sich wie im Wasser aus und wachsen dann zusammen.
+            let n = 9, ring = diagonal * 0.52 / CGFloat(n)
+            for i in 0..<n {
+                let t = part(CGFloat(i) / CGFloat(n) * 0.6, 0.38)
+                if t > 0 { let r = ring * (CGFloat(i) + t / 2); shape.addPath(Path(ellipseIn: CGRect(x: middle.x - r, y: middle.y - r, width: r * 2, height: r * 2)).strokedPath(StrokeStyle(lineWidth: ring * t * 1.06))) }
+            }
+        case .blossom:
+            let long = diagonal * 0.75 * pow(part(0, 0.7), 1.3), wide = long * 0.42
+            for i in 0..<8 where long > 0 {
+                shape.addPath(Path(ellipseIn: CGRect(x: 0, y: -wide / 2, width: long, height: wide)), transform: CGAffineTransform(translationX: middle.x, y: middle.y).rotated(by: CGFloat(i) * .pi / 4 + p * 0.8))
+            }
+            let r = diagonal * 0.52 * pow(part(0.25, 0.72), 1.5); shape.addEllipse(in: CGRect(x: middle.x - r, y: middle.y - r, width: r * 2, height: r * 2))
+        case .keys:
+            let n = w > h ? 18 : 10, key = w / CGFloat(n)
+            for i in 0..<n {
+                let t = part(CGFloat((i * 7) % n) / CGFloat(n) * 0.5, 0.45), length = h * 1.01 * t
+                if t > 0 { shape.addRect(CGRect(x: CGFloat(i) * key - 0.5, y: i % 2 == 0 ? 0 : h - length, width: key + 1, height: length)) }
+            }
         case .shutter: shape = polygon(7, middle, diagonal * 0.6 * p, turn: p * 1.6)
         case .snowfall:
             let nx = w > h ? 14 : 8, ny = w > h ? 8 : 15, cw = w / CGFloat(nx), ch = h / CGFloat(ny), full = hypot(cw, ch) * 0.6
@@ -290,6 +310,25 @@ struct AtmosphereView: View {
                 dot(x * size.width, (1.03 - life * 0.9) * size.height, (3 + value(i, 5) * 5) * unit, Color(red: 1, green: 0.55 + value(i, 6) * 0.25, blue: 0.2).opacity((1 - life) * (0.55 + 0.4 * sin(t * 9 + Double(i) * 3))))
             }
             dot(size.width * 0.5, size.height * 1.12, size.width * 0.5, Color(red: 1, green: 0.4, blue: 0.1).opacity(0.13 + 0.03 * sin(t * 3)))
+        case .fireworks:
+            // Drei Raketen im Wechsel, jede leuchtet auf, sinkt und verglüht.
+            let colors = [Color(red: 1, green: 0.8, blue: 0.4), Color(red: 1, green: 0.45, blue: 0.55), Color(red: 0.5, green: 0.8, blue: 1), Color(red: 0.75, green: 0.6, blue: 1)]
+            for lane in 0..<3 {
+                let length = 3.6 + Double(lane) * 0.9, turn = Int(t / length), life = t / length - Double(turn)
+                let x = 0.12 + value(turn, 21 + lane) * 0.76, y = 0.12 + value(turn, 25 + lane) * 0.3, open = 1 - pow(1 - life, 3), reach = (130 + value(turn, 29 + lane) * 120) * unit, color = colors[(turn + lane) % 4]
+                for i in 0..<30 {
+                    let a = Double(i) / 30 * 2 * .pi, r = reach * open * (i % 2 == 0 ? 1 : 0.62)
+                    dot(x * size.width + cos(a) * r, y * size.height + sin(a) * r + life * life * 60 * unit, (5 + 4 * (1 - life)) * unit, color.opacity(pow(1 - life, 1.4) * 0.95))
+                }
+                if life < 0.12 { dot(x * size.width, y * size.height, 90 * unit, .white.opacity(0.5 * (1 - life / 0.12))) }
+            }
+        case .lanterns:
+            for i in 0..<14 {
+                let deep = 0.45 + value(i, 4) * 0.55, y = 1.12 - (value(i, 1) + t * (0.008 + 0.012 * deep)).truncatingRemainder(dividingBy: 1.24), x = value(i, 3) + sin(t * 0.18 + Double(i)) * 0.025, s = 30 * unit * deep
+                dot(x * size.width, y * size.height, s * 2.6, Color(red: 1, green: 0.6, blue: 0.25).opacity(0.28 * deep))
+                let body = Path(roundedRect: CGRect(x: x * size.width - s * 0.5, y: y * size.height - s * 0.7, width: s, height: s * 1.4), cornerRadius: s * 0.35)
+                c.fill(body, with: .linearGradient(Gradient(colors: [Color(red: 1, green: 0.5, blue: 0.2).opacity(0.5 * deep), Color(red: 1, green: 0.85, blue: 0.5).opacity((0.8 + 0.1 * sin(t * 4 + Double(i))) * deep)]), startPoint: CGPoint(x: 0, y: y * size.height - s * 0.7), endPoint: CGPoint(x: 0, y: y * size.height + s * 0.7)))
+            }
         case .fireflies:
             for i in 0..<26 {
                 let x = value(i, 1) + sin(t * (0.12 + value(i, 2) * 0.1) + Double(i)) * 0.07, y = 0.35 + value(i, 3) * 0.6 + cos(t * (0.1 + value(i, 4) * 0.1) + Double(i) * 2) * 0.06
