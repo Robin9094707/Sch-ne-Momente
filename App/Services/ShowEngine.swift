@@ -374,11 +374,11 @@ import SwiftUI
               let track = try? await asset.loadTracks(withMediaType: .video).first, let size = try? await track.load(.naturalSize), let turn = try? await track.load(.preferredTransform) else { return nil }
         sinceVideo = 0
         let real = CGRect(origin: .zero, size: size).applying(turn)
-        let still = await ImageLoader.shared.load(video, maxPixel: 640, timeout: 4)?.image
+        let still = await ImageLoader.shared.load(video, maxPixel: 1400, timeout: 4)?.image
         let range = CMTimeRange(start: CMTime(seconds: clip.start, preferredTimescale: 600), duration: CMTime(seconds: min(clip.length, settings.clipLength), preferredTimescale: 600))
         var backdrop: UIImage?
         if let still { backdrop = await PhotoAnalyzer.backdrop(still) }
-        return Slide(content: .clip(ClipPlayback(asset: asset, range: range, aspect: abs(real.width) / max(1, abs(real.height)))), backdrop: backdrop, showsInfo: settings.info != .off,
+        return Slide(content: .clip(ClipPlayback(asset: asset, range: range, aspect: abs(real.width) / max(1, abs(real.height)))), items: still.map { [SlideItem(asset: video, image: $0, focus: nil)] } ?? [], backdrop: backdrop, showsInfo: settings.info != .off,
                      assetIDs: [video.localIdentifier], date: video.creationDate, info: await makeInfo([video], isFirst: false), mood: Mood.guess(tags: [], tone: Tone(), date: video.creationDate))
     }
 
