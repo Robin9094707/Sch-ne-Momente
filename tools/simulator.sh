@@ -1,16 +1,19 @@
 #!/bin/bash
 # Baut einmal, startet einen Simulator und prüft darin alles: Tests, Fernsehbilder, Bildschirmfotos.
-set -o pipefail; mkdir -p build/shots; A=de.schoenemomente.app; SECONDS=0; say() { echo "[$SECONDS s] $*"; }
+set -o pipefail; mkdir -p build/shots; A=de.schoenemomente.app; SECONDS=0
+# Antwortet ein Befehl nicht, geht es nach der Höchstzeit (Sekunden) weiter, statt den ganzen Lauf aufzuhalten.
+limit() { local s=$1 r; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; r=$?; [ $r -eq 142 ] && echo "[$SECONDS s] error: keine Antwort nach $s s: ${*:1:4}" >&2; return $r; }
+say() { echo "[$SECONDS s] $*"; }
 D=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([x['udid'] for k,v in json.load(sys.stdin)['devices'].items() if 'iOS-27-2' in k for x in v if x['name']=='iPhone 18 Pro'][0])")
 XC=(xcodebuild -project SchoeneMomente.xcodeproj -scheme SchoeneMomente -destination "id=$D" -derivedDataPath build/dd -clonedSourcePackagesDirPath build/spm ARCHS=arm64)
-"${XC[@]}" build-for-testing | grep -E "error:|BUILD|Undefined|ld:" || exit 1
-say gebaut; xcrun simctl boot $D; xcrun simctl bootstatus $D >/dev/null; say gestartet
-xcrun simctl install $D build/dd/Build/Products/Debug-iphonesimulator/SchoeneMomente.app
-shot() { xcrun simctl io $D screenshot build/shots/$1.png 2>/dev/null; }
-run() { xcrun simctl launch $D $A "$@"; }
-stop() { xcrun simctl terminate $D $A; }
+limit 1200 "${XC[@]}" build-for-testing | grep -E "error:|BUILD|Undefined|ld:" || exit 1
+say gebaut; limit 120 xcrun simctl boot $D; limit 600 xcrun simctl bootstatus $D >/dev/null; say gestartet
+limit 300 xcrun simctl install $D build/dd/Build/Products/Debug-iphonesimulator/SchoeneMomente.app
+shot() { limit 30 xcrun simctl io $D screenshot build/shots/$1.png 2>&1 | grep error: ; }
+run() { echo "[$SECONDS s] $*"; limit 90 xcrun simctl launch $D $A "$@"; }
+stop() { limit 30 xcrun simctl terminate $D $A; }
 run; sleep 6; shot 0-start; stop
-xcrun simctl privacy $D grant photos $A
+limit 60 xcrun simctl privacy $D grant photos $A
 run -seed -render; F="$(xcrun simctl get_app_container $D $A data)/Documents"
 for i in $(seq 600); do [ -e "$F/fertig" ] && break; sleep 1; done
 [ -e "$F/fertig" ] || { echo "error: Collagen wurden nicht fertig"; sample SchoeneMomente 2 -file build/shots/haenger.txt >/dev/null; BAD=1; }
@@ -39,5 +42,5 @@ run -personen; for i in $(seq 180); do [ -e "$F/personen" ] && break; sleep 1; d
 sleep 4; shot 6-personen; sleep 9; shot 6-fernbedienung; sleep 6; stop
 run -tvlauf -autostart alle 0; sleep 6; for i in $(seq 1 50); do sleep 0.4; shot 7-tv-$i; done; stop
 run -film; for i in $(seq 300); do [ -e "$F/filmtext" ] && break; sleep 1; done; cat "$F/filmtext"; echo; cp "$F/film.mp4" "$F/weiter.mp4" build/shots/; stop; say fotografiert
-"${XC[@]}" -parallel-testing-enabled NO test-without-building | grep -E "error:|Test Case.*(passed|failed)|TEST|Unbekannte"; T=$?
+limit 1500 "${XC[@]}" -parallel-testing-enabled NO test-without-building | grep -E "error:|Test Case.*(passed|failed)|TEST|Unbekannte"; T=$?
 cp ~/Library/Logs/DiagnosticReports/SchoeneMomente*.ips build/shots/ 2>/dev/null; say fertig; exit $((T + ${BAD:-0}))

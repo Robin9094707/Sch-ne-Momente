@@ -43,7 +43,11 @@ jobs:
         with: { name: SchoeneMomente-IPA, path: build/SchoeneMomente.ipa, if-no-files-found: error, compression-level: 0 }
       # Im selben Job: Rechner mit Xcode 27 sind knapp, ein zweiter Job wartet oft vergeblich.
       - name: Im Simulator prüfen
-        run: bash tools/simulator.sh
+        # Kürzer als der ganze Job, damit Protokoll und Bilder auch nach einem Hänger noch ankommen.
+        timeout-minutes: 80
+        run: |
+          set -o pipefail; mkdir -p build/shots
+          bash tools/simulator.sh 2>&1 | tee build/shots/protokoll.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: Simulator, if-no-files-found: ignore, path: build/shots }

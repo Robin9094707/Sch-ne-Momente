@@ -18,6 +18,7 @@ iOS-27-App (SwiftUI, Swift 5 Modus, XcodeGen) zum Sideloaden. Was sie kann, steh
 - Ein neuer Push bricht den laufenden Lauf ab. Mit `[skip ci]` oder reinen `.md`-Änderungen passiert das nicht. Neu starten: `gh api -X POST repos/OWNER/REPO/actions/workflows/build.yml/dispatches -f ref=BRANCH`.
 - Version in `project.yml`, die Buildnummer ist die Laufnummer.
 - Fällt ein Läufer aus (Schritt „Bauen“ ohne Ergebnis und ohne Protokoll), den Lauf neu starten. Erst das Protokoll ansehen.
+- Hängt die Prüfung, bricht der Schritt nach 80 Minuten ab. Wie weit sie kam, steht in `protokoll.txt` im Artefakt `Simulator`.
 - `tools/simulator.sh` startet die App mit Debug-Parametern (`DebugLaunch` in `App/SchoeneMomenteApp.swift`), macht Bildschirmfotos (Artefakt `Simulator`) und führt `Tests/` aus. Die Bilder immer ansehen, nicht nur die Tests.
 - Unter Linux ist nur eine Syntaxprüfung möglich (`swiftc -frontend -parse`). Reine Logik wie `LayoutEngine` lässt sich dort mit `import Foundation` statt `CoreGraphics` übersetzen und testen.
 - `tools/clip.py` erzeugt beim Bauen das Bild-Text-Modell nach `App/Resources/Modell` (nicht im Repository, liegt im Actions-Cache). Es braucht genau die Versionen aus dem Workflow, neuere torch-Fassungen haben kein `torch.jit.trace`.
