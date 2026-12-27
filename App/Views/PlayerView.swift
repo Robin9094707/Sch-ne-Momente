@@ -221,7 +221,7 @@ struct RemoteView: View {
             .frame(width: w, height: h)
             .clipShape(.rect(cornerRadius: 22, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.2)) }
-            .overlay(alignment: .bottom) { countdown.padding(10) }
+            .overlay(alignment: .bottom) { countdown.padding(.horizontal, 22).offset(y: 12) }
             .shadow(color: .black.opacity(0.5), radius: 30, y: 14)
             .contentShape(.rect)
             .gesture(MagnifyGesture().onChanged { v in show.lens = .init(scale: min(5, max(1, base.scale * v.magnification)), anchor: base.scale > 1.05 ? base.anchor : v.startAnchor) }.onEnded { _ in settle() })

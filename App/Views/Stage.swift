@@ -620,10 +620,18 @@ private struct PlaceFlight: View {
                     .mapCameraKeyframeAnimator(trigger: flying) { _ in
                         KeyframeTrack(\MapCamera.centerCoordinate) { LinearKeyframe(card.coordinate, duration: 10.2) }
                         KeyframeTrack(\MapCamera.distance) {
-                            CubicKeyframe(1_200_000, duration: 1.6)
-                            CubicKeyframe(90_000, duration: 2.6)
-                            CubicKeyframe(6_500, duration: 2.6)
-                            CubicKeyframe(4_200, duration: 3.4)
+                            // Gleichmäßig abgestufte Höhen, sonst schwingt die Kurve bis unter die Dächer durch.
+                            CubicKeyframe(2_496_000, duration: 0.8)
+                            CubicKeyframe(1_515_000, duration: 0.8)
+                            CubicKeyframe(726_000, duration: 0.8)
+                            CubicKeyframe(297_000, duration: 0.8)
+                            CubicKeyframe(112_300, duration: 0.8)
+                            CubicKeyframe(42_500, duration: 0.8)
+                            CubicKeyframe(17_400, duration: 0.8)
+                            CubicKeyframe(8_330, duration: 0.8)
+                            CubicKeyframe(5_050, duration: 0.8)
+                            CubicKeyframe(4_200, duration: 0.8)
+                            LinearKeyframe(4_000, duration: 2.2)
                         }
                         KeyframeTrack(\MapCamera.pitch) {
                             LinearKeyframe(0, duration: 2.6)
