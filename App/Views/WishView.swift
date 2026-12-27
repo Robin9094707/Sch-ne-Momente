@@ -166,6 +166,7 @@ struct FaceView: View {
             VStack(spacing: 18) {
                 picture
                 Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 24)
+                if !isLoading, let asset { byHand(asset) }
                 if !others.isEmpty { chips }
                 ScrollViewReader { reader in
                     ScrollView(.horizontal) {
@@ -200,7 +201,7 @@ struct FaceView: View {
 
     private var hint: String {
         if isLoading { return "Gesichter werden gesucht …" }
-        if faces.isEmpty { return "Auf diesem Bild ist kein Gesicht zu erkennen. Du kannst trotzdem unten jemanden zuordnen oder das Bild sperren." }
+        if faces.isEmpty { return "Auf diesem Bild ist kein Gesicht zu erkennen. Ist hier trotzdem jemand zu sehen, sag mir, wer es ist, oder sperre das Bild." }
         return "Tippe auf ein Gesicht, um diesen Menschen überall und dauerhaft auszublenden oder wieder einzublenden."
     }
 
@@ -225,6 +226,25 @@ struct FaceView: View {
             } else { ProgressView().frame(width: g.size.width, height: g.size.height) }
         }
         .padding(.horizontal, 16)
+    }
+
+    /// Hilft, wenn die Erkennung jemanden ganz übersehen hat.
+    private func byHand(_ asset: PHAsset) -> some View {
+        let people = model.people, isBlocked = model.show.sessions.blocked.contains(asset.localIdentifier)
+        let known = people.persons.filter { p in (p.name != nil || people.isHidden(p)) && !others.contains { $0.id == p.id } && !faces.contains { $0.person?.id == p.id } }
+        return HStack(spacing: 10) {
+            if !known.isEmpty {
+                Menu {
+                    ForEach(known.prefix(30)) { p in
+                        Button(p.name ?? "Ausgeblendete Person", systemImage: people.isHidden(p) ? "eye.slash" : "person") { people.tag(asset.localIdentifier, as: p); Task { await load() } }
+                    }
+                } label: { Label("Hier ist noch …", systemImage: "person.badge.plus").font(.subheadline.weight(.medium)).frame(height: 28) }
+            }
+            Button {
+                if isBlocked { model.show.sessions.unblock([asset.localIdentifier]) } else { model.show.sessions.block([asset.localIdentifier]); model.show.purge() }
+            } label: { Label(isBlocked ? "Bild wieder zeigen" : "Bild nie zeigen", systemImage: isBlocked ? "eye" : "eye.slash").font(.subheadline.weight(.medium)).frame(height: 28) }
+        }
+        .buttonStyle(.glass)
     }
 
     private var chips: some View {

@@ -505,15 +505,17 @@ struct SlideView: View {
 
     /// Fotokarten wie in einer Hand, die sich langsam auffächert.
     private var fan: some View {
-        let n = slide.items.count, middle = Double(n - 1) / 2, box = CGSize(width: size.width * (isWide ? 0.34 : 0.62), height: size.height * (isWide ? 0.56 : 0.4))
+        let n = slide.items.count, middle = Double(n - 1) / 2
+        // Die Karten berühren sich nur am Rand, damit keine das Gesicht auf der nächsten verdeckt.
+        let step = min(isWide ? 0.24 : 0.34, 0.74 / Double(max(1, n - 1))), box = CGSize(width: size.width * step * 1.06, height: size.height * (isWide ? 0.56 : 0.4))
         return ZStack {
             ForEach(Array(slide.items.enumerated()), id: \.element.id) { i, item in
                 let place = Double(i) - middle, open = shown ? (drifting ? 1.12 : 0.92) : 0.35, photo = fit(item, in: box)
                 PhotoCell(item: item, size: photo, radius: 10 * unit, zoom: 1)
                     .padding(12 * unit).background(Color(red: 0.99, green: 0.98, blue: 0.95), in: .rect(cornerRadius: 16 * unit, style: .continuous))
                     .shadow(color: .black.opacity(0.45), radius: 24 * unit, y: 12 * unit)
-                    .rotationEffect(.degrees(place * (isWide ? 8 : 6) * open), anchor: UnitPoint(x: 0.5, y: 1.5))
-                    .offset(x: place * size.width * (isWide ? 0.13 : 0.1) * open, y: abs(place) * 8 * unit)
+                    .rotationEffect(.degrees(place * 5 * open))
+                    .offset(x: place * size.width * step * min(1.03, open), y: place * place * 16 * unit)
                     .animation(.spring(duration: 1.4, bounce: 0.2).delay(Double(i) * 0.05), value: arrived)
             }
         }
